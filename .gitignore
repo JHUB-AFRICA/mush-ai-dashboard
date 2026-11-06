@@ -3,7 +3,6 @@ node_modules/
 dist/
 build/
 .DS_Store
-package-lock.json
 
 # Environment Variables & Secrets
 .env
