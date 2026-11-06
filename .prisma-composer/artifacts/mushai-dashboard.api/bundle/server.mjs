@@ -9027,7 +9027,20 @@ Bun.serve({
       if (req.method === "GET" && url.pathname === "/api/status") {
         await ensureTable();
         const rows = await sql`SELECT * FROM "SensorLog" ORDER BY "timestamp" DESC LIMIT 1`;
-        return reply({ success: true, telemetry: rows[0] ?? null });
+        const latest = rows[0] ?? null;
+        const now = Date.now();
+        const ageSeconds = latest ? Math.floor((now - new Date(latest.timestamp).getTime()) / 1000) : null;
+        const isLive = ageSeconds !== null && ageSeconds < 30;
+        return reply({
+          success: true,
+          telemetry: latest,
+          health: {
+            isLive,
+            ageSeconds,
+            rpiStatus: isLive ? "connected" : "offline",
+            arduinoStatus: isLive ? "streaming" : "offline"
+          }
+        });
       }
       if (req.method === "GET" && url.pathname === "/api/telemetry/history") {
         await ensureTable();
