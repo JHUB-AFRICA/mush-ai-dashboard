@@ -1,8 +1,13 @@
 {
-  "serial_port": " /dev/ttyACM0",
-  "baud_rate": 9600,
+  "serial_port": "/dev/ttyACM0",
+  "baud_rate": 115200,
   "backend_url": "http://localhost:5000",
   "device_id": "pie-node-01",
   "poll_interval_seconds": 5,
-  "moving_average_window": 5
+  "moving_average_window": 5,
+  "calibration": {
+    "co2": { "gain": 1.0, "offset": 0.0 },
+    "moisture": { "gain": 0.09775, "offset": 0.0 },
+    "light": { "gain": 1.0, "offset": 0.0 }
+  }
 }

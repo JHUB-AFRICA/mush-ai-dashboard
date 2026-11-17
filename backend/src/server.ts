@@ -42,7 +42,7 @@ function ensureTable(): Promise<void> {
         "createdAt"            TIMESTAMPTZ NOT NULL DEFAULT now()
       )`);
 
-    // 3. Harvest Yield Records table
+    // 3. Harvest Yield Records table with Foreign Key to Batch
     await sql.unsafe(`
       CREATE TABLE IF NOT EXISTS "YieldRecord" (
         "id"            TEXT PRIMARY KEY,
@@ -52,6 +52,37 @@ function ensureTable(): Promise<void> {
         "freshWeightKg" DOUBLE PRECISION NOT NULL
       )`);
     await sql.unsafe(`CREATE INDEX IF NOT EXISTS "YieldRecord_batch_idx" ON "YieldRecord" ("batchId")`);
+
+    // Ensure foreign key constraint exists safely
+    await sql.unsafe(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint WHERE conname = 'YieldRecord_batchId_fkey'
+        ) THEN
+          ALTER TABLE "YieldRecord"
+          ADD CONSTRAINT "YieldRecord_batchId_fkey"
+          FOREIGN KEY ("batchId") REFERENCES "Batch"("id") ON DELETE CASCADE;
+        END IF;
+      END $$;
+    `);
+
+    // Seed initial batch B2026-01 (Nov 2) if database is currently empty
+    await sql.unsafe(`
+      INSERT INTO "Batch" ("id", "code", "strain", "substrateComposition", "substrateDryWeightKg", "substrateMoisturePct", "inoculationDate", "currentStage", "status")
+      VALUES (
+        'b2026-01-default',
+        'B2026-01',
+        'Oyster PoHu',
+        '70% wheat straw, 30% sawdust',
+        12.0,
+        62.0,
+        '2026-11-02 08:00:00+00',
+        'Pinning',
+        'active'
+      )
+      ON CONFLICT ("code") DO NOTHING;
+    `);
   })().catch((e) => {
     ready = null; // retry on next request
     throw e;
@@ -86,9 +117,17 @@ Bun.serve({
           return reply({ success: false, error: "co2, temperature, humidity, moisture and light must be numbers" }, 400);
         }
         await ensureTable();
+
+        // Sensor scaling / normalization:
+        // If raw ADC (0-1023) is sent for moisture (e.g. 972), scale it to a percentage (0-100%)
+        let moisture = Number(b.moisture);
+        if (moisture > 100) {
+          moisture = Math.min(100, Math.max(0, Math.round((moisture / 1023) * 100 * 10) / 10));
+        }
+
         const rows = await sql`
           INSERT INTO "SensorLog" ("id","deviceId","co2","temperature","humidity","moisture","light")
-          VALUES (${crypto.randomUUID()}, ${b.deviceId ?? "pie-node-01"}, ${b.co2}, ${b.temperature}, ${b.humidity}, ${b.moisture}, ${b.light})
+          VALUES (${crypto.randomUUID()}, ${b.deviceId ?? "pie-node-01"}, ${b.co2}, ${b.temperature}, ${b.humidity}, ${moisture}, ${b.light})
           RETURNING *`;
         return reply({ success: true, data: rows[0] }, 201);
       }
@@ -97,7 +136,22 @@ Bun.serve({
       if (req.method === "GET" && url.pathname === "/api/status") {
         await ensureTable();
         const rows = await sql`SELECT * FROM "SensorLog" ORDER BY "timestamp" DESC LIMIT 1`;
-        const latest: any = rows[0] ?? null;
+        let latest: any = rows[0] ?? null;
+
+        // If latest reading was a sensor dropout (temp = 0 and humidity = 0), fetch the most recent valid climate reading
+        if (latest && latest.temperature === 0 && latest.humidity === 0) {
+          const valid = await sql`
+            SELECT * FROM "SensorLog"
+            WHERE "temperature" > 0 AND "humidity" > 0
+            ORDER BY "timestamp" DESC LIMIT 1`;
+          if (valid.length > 0) {
+            latest = {
+              ...valid[0],
+              timestamp: latest.timestamp, // maintain heartbeat freshness
+              dropoutFiltered: true,
+            };
+          }
+        }
 
         const now = Date.now();
         const ageSeconds = latest ? Math.floor((now - new Date(latest.timestamp).getTime()) / 1000) : null;
@@ -123,9 +177,11 @@ Bun.serve({
         const limit = Math.min(Math.max(limitParam, 1), 1000);
         const hoursParam = parseFloat(url.searchParams.get("hours") || "24");
 
+        // Exclude 0/0 dropout anomalies from historical trend line charts
         let rows = await sql`
           SELECT * FROM "SensorLog"
           WHERE "timestamp" >= now() - (${hoursParam} || ' hours')::INTERVAL
+            AND NOT ("temperature" = 0 AND "humidity" = 0)
           ORDER BY "timestamp" ASC
           LIMIT ${limit}
         `;
@@ -133,6 +189,7 @@ Bun.serve({
         if (rows.length === 0) {
           const fallback = await sql`
             SELECT * FROM "SensorLog"
+            WHERE NOT ("temperature" = 0 AND "humidity" = 0)
             ORDER BY "timestamp" DESC
             LIMIT ${limit}
           `;
@@ -186,6 +243,12 @@ Bun.serve({
         const y: any = await req.json();
         if (!y.batchId || !isNum(Number(y.freshWeightKg))) {
           return reply({ success: false, error: "batchId and freshWeightKg required" }, 400);
+        }
+
+        // Verify the batch exists before inserting yield record
+        const checkBatch = await sql`SELECT id FROM "Batch" WHERE id = ${y.batchId} LIMIT 1`;
+        if (checkBatch.length === 0) {
+          return reply({ success: false, error: `Referenced batchId '${y.batchId}' does not exist` }, 404);
         }
 
         const id = crypto.randomUUID();

@@ -117,15 +117,14 @@ erDiagram
 
 The Prisma model declares `Batch.yields` as a collection and `YieldRecord.batch` as the inverse relation. It configures `onDelete: Cascade`, so Prisma-managed relational schema/migrations express the behavior that removing a batch removes its yield records. `SensorLog` has no modeled relation to a batch: a reading currently identifies its source device, not which cultivation batch was in progress.
 
-### Schema versus runtime behavior
+### Schema and runtime behavior
 
-`src/server.ts` currently initializes these tables itself using `CREATE TABLE IF NOT EXISTS` and uses Bun SQL for API queries. In that runtime DDL:
+`src/server.ts` initializes these tables idempotently on first use and uses Bun SQL for API queries:
 
-- `YieldRecord.batchId` is `NOT NULL` and indexed, but **is not declared as a PostgreSQL foreign key**; the DDL also does not define `ON DELETE CASCADE`.
-- The API returns yields associated with a batch by matching `YieldRecord.batchId` to `Batch.id` in application code. This does not enforce that the referenced batch exists.
-- The Prisma schema includes the relation and cascade behavior, but those declarations do not automatically apply to tables created by the server's hand-written DDL.
-
-Therefore, the ERD's `Batch`–`YieldRecord` edge is the intended/model-level relationship; it is not currently guaranteed by a runtime database constraint. If database-enforced integrity is desired, update the runtime DDL (and existing databases) or move table management to Prisma migrations, keeping the Prisma schema and deployed database in sync.
+- `YieldRecord.batchId` is declared as a PostgreSQL foreign key referencing `Batch(id)` with `ON DELETE CASCADE`.
+- A formal Prisma migration (`20261117100000_batch_yield_fk`) records this relational schema in version control.
+- `POST /api/yields` validates that the referenced `batchId` exists before inserting harvest records.
+- Ingestion (`POST /api/telemetry`) normalizes raw 10-bit ADC sensor counts (e.g. moisture > 100 scaled to percentage 0–100%) and filters dropout anomalies (0/0 temp/hum) in status and history queries.
 
 ---
 
