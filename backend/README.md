@@ -1,15 +1,19 @@
 # 🍄 Mush-AI Backend
 
-The backend microservice for the Mush-AI smart mushroom cultivation system. It receives sensor telemetry from edge nodes (Raspberry Pi / PIE), persists environmental time-series data to PostgreSQL via Prisma ORM, and serves the latest farm climate readings to the frontend dashboard.
+The backend microservice for the Mush-AI smart mushroom cultivation system. It receives sensor telemetry from edge nodes (Raspberry Pi / PIE), persists environmental time-series data to PostgreSQL, and serves sensor status, history, cultivation batches, and harvest-yield data to the frontend dashboard.
 
 ---
 
 ## 🛠️ Tech Stack & Architecture
 
-- **Runtime:** [Bun](https://bun.sh/) (high-performance JavaScript & TypeScript runtime)
-- **Database & ORM:** [Prisma ORM](https://www.prisma.io/) + PostgreSQL (with connection pooling)
+- **Runtime:** [Bun](https://bun.sh/) (JavaScript & TypeScript runtime)
+- **Database:** PostgreSQL, provisioned through Prisma Composer
+- **Database schema:** Prisma model definitions in `prisma/schema.prisma`
+- **Runtime database access:** Bun's built-in PostgreSQL client (`bun` SQL); tables are initialized on first use in `src/server.ts`
 - **Deployment Platform:** [Prisma Compute](https://www.prisma.io/docs/compute) via Prisma Composer
 - **Protocol:** HTTP REST with CORS enabled for cross-origin dashboard requests
+
+> **Important:** Despite Prisma being used for schema/configuration in this project, the current server writes SQL directly with Bun's SQL client; it does not use a generated Prisma Client for these endpoints.
 
 ---
 
@@ -18,10 +22,10 @@ The backend microservice for the Mush-AI smart mushroom cultivation system. It r
 ```
 backend/
 ├── prisma/
-│   ├── migrations/        # Database schema migrations
-│   └── schema.prisma      # SensorLog data model and PostgreSQL datasource
+│   ├── migrations/        # Prisma migration files, if present
+│   └── schema.prisma      # PostgreSQL models and datasource
 ├── src/
-│   ├── server.ts          # Bun.serve HTTP server (telemetry ingestion & status polling)
+│   ├── server.ts          # Bun.serve HTTP server, SQL table initialization, and API routes
 │   └── service.ts         # Prisma Composer service declaration (build adapter & db dependency)
 ├── dist/                  # Built single-file ESM bundle (dist/server.mjs)
 └── package.json           # Dependencies and build scripts
@@ -45,61 +49,83 @@ backend/
     "light": 12.0
   }
   ```
-- **Response:** `201 Created`
-  ```json
-  {
-    "success": true,
-    "data": {
-      "id": "uuid-...",
-      "deviceId": "pie-node-01",
-      "co2": 820.5,
-      "temperature": 24.2,
-      "humidity": 88.0,
-      "moisture": 65.4,
-      "light": 12.0,
-      "timestamp": "2026-10-29T08:00:00.000Z"
-    }
-  }
-  ```
+- **Response:** `201 Created`, with the inserted reading in `data`.
 
 ### 2. Fetch Latest Status
 - **Method:** `GET /api/status`
-- **Description:** Polled periodically by the web dashboard to display real-time conditions.
-- **Response:** `200 OK`
-  ```json
-  {
-    "success": true,
-    "telemetry": {
-      "id": "uuid-...",
-      "deviceId": "pie-node-01",
-      "co2": 820.5,
-      "temperature": 24.2,
-      "humidity": 88.0,
-      "moisture": 65.4,
-      "light": 12.0,
-      "timestamp": "2026-10-29T08:00:00.000Z"
-    }
-  }
-  ```
+- **Description:** Returns the latest telemetry record and a heartbeat state; readings received within the previous 30 seconds are considered live.
+
+### 3. Fetch Telemetry History
+- **Method:** `GET /api/telemetry/history`
+- **Description:** Returns recent readings for charts/exports. Supports `hours` and `limit` query parameters (limit is capped at 1,000).
+
+### 4. List or Create Cultivation Batches
+- **Methods:** `GET /api/batches`, `POST /api/batches`
+- **Description:** Lists batches together with their yield records, or creates a batch with default cultivation details when omitted.
+
+### 5. Record a Harvest Yield
+- **Method:** `POST /api/yields`
+- **Description:** Adds a flush/harvest record for a batch. The request supplies `batchId` and `freshWeightKg`; `flushNumber` defaults to 1.
 
 ---
 
-## 📦 Database Schema (`prisma/schema.prisma`)
+## 🗃️ Database ERD and Schema (`prisma/schema.prisma`)
 
-```prisma
-model SensorLog {
-  id          String   @id @default(uuid())
-  deviceId    String   @default("pie-node-01")
-  co2         Float
-  temperature Float
-  humidity    Float
-  moisture    Float
-  light       Float
-  timestamp   DateTime @default(now())
+The schema has three entities. `SensorLog` captures independent sensor readings. Cultivation data is represented by `Batch` and `YieldRecord`: one batch can have zero or more yields, and each yield belongs to one batch.
 
-  @@index([timestamp])
-}
+```mermaid
+erDiagram
+    Batch ||--o{ YieldRecord : "has harvests"
+    SensorLog {
+        string id PK
+        string deviceId
+        float co2
+        float temperature
+        float humidity
+        float moisture
+        float light
+        datetime timestamp
+    }
+    Batch {
+        string id PK
+        string code UK
+        string strain
+        string substrateComposition
+        float substrateDryWeightKg
+        float substrateMoisturePct
+        datetime inoculationDate
+        string currentStage
+        string status
+        datetime createdAt
+    }
+    YieldRecord {
+        string id PK
+        string batchId FK
+        int flushNumber
+        datetime harvestDate
+        float freshWeightKg
+    }
 ```
+
+### Entities and relationships
+
+| Entity | Purpose | Important fields and constraints |
+|---|---|---|
+| **`SensorLog`** | Append-style environmental telemetry from an edge device. | `id` is the primary key; `deviceId` defaults to `pie-node-01`; sensor values and `timestamp` are required. Indexes on `timestamp` and `(deviceId, timestamp)` support time-series and device queries. |
+| **`Batch`** | A mushroom cultivation run. | `id` is the primary key; `code` is unique; strain, substrate weight/moisture, inoculation date, stage, status, and creation time describe the run. `substrateComposition` is optional. |
+| **`YieldRecord`** | A single flush/harvest result for a batch. | `id` is the primary key; `batchId` references the batch's `id`; `flushNumber`, `harvestDate`, and `freshWeightKg` record the harvest. |
+
+The Prisma model declares `Batch.yields` as a collection and `YieldRecord.batch` as the inverse relation. It configures `onDelete: Cascade`, so Prisma-managed relational schema/migrations express the behavior that removing a batch removes its yield records. `SensorLog` has no modeled relation to a batch: a reading currently identifies its source device, not which cultivation batch was in progress.
+
+### Schema versus runtime behavior
+
+`src/server.ts` currently initializes these tables itself using `CREATE TABLE IF NOT EXISTS` and uses Bun SQL for API queries. In that runtime DDL:
+
+- `YieldRecord.batchId` is `NOT NULL` and indexed, but **is not declared as a PostgreSQL foreign key**; the DDL also does not define `ON DELETE CASCADE`.
+- The API returns yields associated with a batch by matching `YieldRecord.batchId` to `Batch.id` in application code. This does not enforce that the referenced batch exists.
+- The Prisma schema includes the relation and cascade behavior, but those declarations do not automatically apply to tables created by the server's hand-written DDL.
+
+Therefore, the ERD's `Batch`–`YieldRecord` edge is the intended/model-level relationship; it is not currently guaranteed by a runtime database constraint. If database-enforced integrity is desired, update the runtime DDL (and existing databases) or move table management to Prisma migrations, keeping the Prisma schema and deployed database in sync.
 
 ---
 
@@ -112,7 +138,7 @@ npm install
 ```
 
 ### Build Bundle
-Bun compiles and bundles all dependencies into a single production ESM file:
+Bun compiles and bundles dependencies into a single production ESM file:
 ```bash
 npm run build
 # Outputs to dist/server.mjs
