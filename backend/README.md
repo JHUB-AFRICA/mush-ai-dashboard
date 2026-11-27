@@ -10,8 +10,27 @@ The backend microservice for the Mush-AI smart mushroom cultivation system. It r
 - **Database:** PostgreSQL, provisioned through Prisma Composer
 - **Database schema:** Prisma model definitions in `prisma/schema.prisma`
 - **Runtime database access:** Bun's built-in PostgreSQL client (`bun` SQL); tables are initialized on first use in `src/server.ts`
-- **Deployment Platform:** [Prisma Compute](https://www.prisma.io/docs/compute) via Prisma Composer
+- **Deployment Platform:** Docker ([`jhubafrica/sm-dashboard-backend`](https://hub.docker.com/r/jhubafrica/sm-dashboard-backend)) and [Prisma Compute](https://www.prisma.io/docs/compute)
 - **Protocol:** HTTP REST with CORS enabled for cross-origin dashboard requests
+
+---
+
+## 🐳 Docker Deployment
+
+The backend image is available on Docker Hub:
+```bash
+docker pull jhubafrica/sm-dashboard-backend:latest
+```
+
+To run standalone:
+```bash
+docker run -d \
+  -p 5000:5000 \
+  -e PORT=5000 \
+  -e DATABASE_URL="postgres://user:password@host:5432/postgres?sslmode=require" \
+  --name sm-backend \
+  jhubafrica/sm-dashboard-backend:latest
+```
 
 > **Important:** Despite Prisma being used for schema/configuration in this project, the current server writes SQL directly with Bun's SQL client; it does not use a generated Prisma Client for these endpoints.
 

@@ -1,8 +1,14 @@
 import React from 'react';
 
-export default function LiveMonitoringView({ telemetry, health }) {
+export default function LiveMonitoringView({ telemetry, health, thresholds }) {
   const t = telemetry || {};
   const isLive = Boolean(health?.isLive);
+
+  const isWarn = isLive && thresholds && (
+    (t.temperature != null && (t.temperature < (thresholds.temperature?.min ?? 20) || t.temperature > (thresholds.temperature?.max ?? 24))) ||
+    (t.humidity != null && (t.humidity < (thresholds.humidity?.min ?? 85) || t.humidity > (thresholds.humidity?.max ?? 95))) ||
+    (t.co2 != null && t.co2 > (thresholds.co2?.max ?? 800))
+  );
 
   const formatOfflineText = () => {
     if (!health?.ageSeconds) return 'Offline';
@@ -11,13 +17,25 @@ export default function LiveMonitoringView({ telemetry, health }) {
     return `Offline (${Math.floor(health.ageSeconds / 3600)}h ago)`;
   };
 
+  const getStatus = () => {
+    if (!isLive) return 'offline';
+    if (isWarn) return 'warn';
+    return 'ok';
+  };
+
+  const getStatusText = () => {
+    if (!isLive) return formatOfflineText();
+    if (isWarn) return 'Alert · Out of Bounds';
+    return 'Online · Optimal';
+  };
+
   const rooms = [
     {
       id: 1,
       name: 'Room 1 · Rack A (Active Chamber)',
       device: t.deviceId || 'pie-node-01',
-      status: isLive ? 'ok' : 'offline',
-      statusText: isLive ? 'Online · Streaming' : formatOfflineText(),
+      status: getStatus(),
+      statusText: getStatusText(),
       metrics: {
         temp: t.temperature != null ? `${t.temperature}°C` : '—',
         humidity: t.humidity != null ? `${t.humidity}%` : '—',

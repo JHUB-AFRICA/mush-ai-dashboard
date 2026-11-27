@@ -1,13 +1,28 @@
 /**
  * Mush-AI Backend: native Bun.serve + Bun's built-in Postgres client.
- * The database URL comes from Composer (service.load()), never process.env.
+ * Connects via DATABASE_URL environment variable or Composer (service.load()).
  * The tables are created automatically on first use.
  */
 import { SQL } from "bun";
 import service from "./service.ts";
 
-const { db } = service.load();
-const sql = new SQL({ url: db.url, max: 2, idleTimeout: 10, prepare: false });
+let dbUrl = process.env.DATABASE_URL;
+let port = Number(process.env.PORT) || 5000;
+
+try {
+  const loaded = service.load();
+  if (loaded?.db?.url) dbUrl = loaded.db.url;
+  if (typeof service.port === "function") port = service.port();
+} catch {
+  // Running standalone or containerized outside Prisma Composer
+}
+
+if (!dbUrl) {
+  console.error("FATAL: DATABASE_URL is not defined in environment or Composer service.");
+  process.exit(1);
+}
+
+const sql = new SQL({ url: dbUrl, max: 10, idleTimeout: 10, prepare: false });
 
 let ready: Promise<void> | null = null;
 function ensureTable(): Promise<void> {
@@ -100,7 +115,7 @@ const reply = (data: unknown, status = 200) =>
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
 Bun.serve({
-  port: service.port(),
+  port,
   hostname: "0.0.0.0",
 
   async fetch(req) {
@@ -263,6 +278,11 @@ Bun.serve({
         return reply({ success: true, yield: rows[0] }, 201);
       }
 
+      // 6. Optional command queue polling for edge node relays
+      if (req.method === "GET" && url.pathname.startsWith("/api/commands/")) {
+        return reply({ success: true, commands: [] });
+      }
+
       return new Response("Not Found", { status: 404, headers: CORS_HEADERS });
     } catch (error) {
       console.error(error);
@@ -271,4 +291,4 @@ Bun.serve({
   },
 });
 
-console.log(`Mush-AI Backend running on port ${service.port()}`);
+console.log(`Mush-AI Backend running on port ${port}`);

@@ -8,14 +8,16 @@ const SENSOR_CATALOG = [
   { nodeId: 'MOI-01', type: 'Substrate Moisture', model: 'Capacitive FDR Probe', location: 'Room 1 · Rack A, Bag 4', calDate: '2026-05-28', interval: '5s', conn: 'Analog FDR' },
 ];
 
-export default function SettingsView() {
-  const [thresholds, setThresholds] = useState({
-    temperature: { min: 20.0, max: 24.0, unit: '°C' },
-    humidity: { min: 85.0, max: 95.0, unit: '%' },
-    co2: { min: 0, max: 800, unit: 'ppm' },
-    light: { min: 200, max: 500, unit: 'lux' },
-    moisture: { min: 55, max: 70, unit: '%' },
-  });
+export default function SettingsView({ thresholds: parentThresholds, onSave }) {
+  const [thresholds, setThresholds] = useState(
+    parentThresholds || {
+      temperature: { min: 20.0, max: 24.0, unit: '°C' },
+      humidity: { min: 85.0, max: 95.0, unit: '%' },
+      co2: { min: 0, max: 800, unit: 'ppm' },
+      light: { min: 200, max: 500, unit: 'lux' },
+      moisture: { min: 55, max: 70, unit: '%' },
+    }
+  );
 
   const [savedMessage, setSavedMessage] = useState(false);
 
@@ -28,7 +30,11 @@ export default function SettingsView() {
 
   const handleSave = (e) => {
     e.preventDefault();
-    localStorage.setItem('mush_ai_thresholds', JSON.stringify(thresholds));
+    if (onSave) {
+      onSave(thresholds);
+    } else {
+      localStorage.setItem('mush_ai_thresholds', JSON.stringify(thresholds));
+    }
     setSavedMessage(true);
     setTimeout(() => setSavedMessage(false), 3000);
   };

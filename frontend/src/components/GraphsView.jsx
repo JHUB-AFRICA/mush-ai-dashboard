@@ -27,10 +27,12 @@ const RANGES = [
   { label: '7d', hours: 168 },
 ];
 
-export default function GraphsView({ history = [], selectedRange, onSelectRange }) {
+export default function GraphsView({ history = [], selectedRange, onSelectRange, thresholds }) {
   const [activeVar, setActiveVar] = useState('temperature');
 
   const vConfig = VARIABLES[activeVar];
+  const targetMin = thresholds?.[activeVar]?.min ?? vConfig.min;
+  const targetMax = thresholds?.[activeVar]?.max ?? vConfig.max;
 
   const chartData = history.map((item) => {
     const d = new Date(item.timestamp || Date.now());
@@ -133,7 +135,7 @@ export default function GraphsView({ history = [], selectedRange, onSelectRange 
           <div>
             <div className="card-title">{vConfig.name} Trajectory</div>
             <div className="card-sub">
-              Target Growth Zone: <b>{vConfig.min} – {vConfig.max} {vConfig.unit}</b>
+              Target Growth Zone: <b>{targetMin} – {targetMax} {vConfig.unit}</b>
             </div>
           </div>
           <div style={{ fontSize: 12, color: '#8A8270' }}>
@@ -158,16 +160,16 @@ export default function GraphsView({ history = [], selectedRange, onSelectRange 
                   }}
                 />
                 <ReferenceLine
-                  y={vConfig.min}
+                  y={targetMin}
                   stroke="#9DBB80"
                   strokeDasharray="4 4"
-                  label={{ value: `Min: ${vConfig.min}`, position: 'left', fill: '#6B8A55', fontSize: 11 }}
+                  label={{ value: `Min: ${targetMin}`, position: 'left', fill: '#6B8A55', fontSize: 11 }}
                 />
                 <ReferenceLine
-                  y={vConfig.max}
+                  y={targetMax}
                   stroke="#9DBB80"
                   strokeDasharray="4 4"
-                  label={{ value: `Max: ${vConfig.max}`, position: 'left', fill: '#6B8A55', fontSize: 11 }}
+                  label={{ value: `Max: ${targetMax}`, position: 'left', fill: '#6B8A55', fontSize: 11 }}
                 />
                 <Line
                   type="monotone"

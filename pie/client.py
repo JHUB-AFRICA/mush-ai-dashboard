@@ -1,4 +1,5 @@
 import json
+import os
 import time
 import queue
 import threading
@@ -35,8 +36,23 @@ try:
 except FileNotFoundError:
     print("config.json not found, using defaults.")
 
-# Arduino JSON key -> cloud key
+# Environment variable overrides (convenient for containers or remote host configuration)
+if "BACKEND_URL" in os.environ:
+    config["backend_url"] = os.environ["BACKEND_URL"].rstrip("/")
+if "SERIAL_PORT" in os.environ:
+    config["serial_port"] = os.environ["SERIAL_PORT"]
+if "DEVICE_ID" in os.environ:
+    config["device_id"] = os.environ["DEVICE_ID"]
+if "ALLOW_SIMULATION" in os.environ:
+    config["allow_simulation"] = os.environ["ALLOW_SIMULATION"].lower() in ("true", "1", "yes")
+
+# Arduino JSON key -> cloud key (supports both full lowercase names and uppercase abbreviations)
 KEY_MAP = {
+    "co2": "co2",
+    "moisture": "moisture",
+    "light": "light",
+    "temperature": "temperature",
+    "humidity": "humidity",
     "CO2": "co2",
     "MST": "moisture",
     "LDR": "light",
@@ -158,6 +174,8 @@ def serial_producer():
 
                 if "RLY" in parsed:
                     relay_state = parsed["RLY"]
+                elif "rly" in parsed:
+                    relay_state = parsed["rly"]
 
                 raw_data = {
                     KEY_MAP[k]: calibrate(KEY_MAP[k], v)

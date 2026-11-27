@@ -8,8 +8,25 @@ A responsive, real-time web dashboard for monitoring smart mushroom cultivation 
 
 - **UI Framework:** [React 18](https://react.dev/)
 - **Bundler:** [Vite](https://vitejs.dev/)
-- **Production Server:** High-efficiency static file server powered by [Bun](https://bun.sh/) (`server.ts`) with SPA fallback routing
-- **Deployment Platform:** [Prisma Compute](https://www.prisma.io/docs/compute) via Prisma Composer (`src/service.ts`)
+- **Production Server:** Nginx Alpine reverse proxy (Docker) or high-efficiency static file server powered by [Bun](https://bun.sh/) (`server.ts`)
+- **Deployment Platform:** Docker ([`jhubafrica/sm-dashboard-frontend`](https://hub.docker.com/r/jhubafrica/sm-dashboard-frontend)) and [Prisma Compute](https://www.prisma.io/docs/compute)
+
+---
+
+## 🐳 Docker Deployment
+
+The frontend image is available on Docker Hub:
+```bash
+docker pull jhubafrica/sm-dashboard-frontend:latest
+```
+
+To run standalone with reverse proxy to your backend:
+```bash
+docker run -d \
+  -p 80:80 \
+  --name sm-frontend \
+  jhubafrica/sm-dashboard-frontend:latest
+```
 
 ---
 

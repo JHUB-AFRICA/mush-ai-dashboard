@@ -9,7 +9,19 @@ import BatchesView from './components/BatchesView';
 import GraphsView from './components/GraphsView';
 import SettingsView from './components/SettingsView';
 
-const API_BASE = 'https://ce9wvhakoaezqngxez6qx1b3.fra.prisma.build';
+// Resolve backend API URL from environment variable (VITE_API_URL) with fallback to Prisma Cloud preview URL
+const rawApiBase = import.meta.env.VITE_API_URL;
+const API_BASE = rawApiBase !== undefined
+  ? rawApiBase.replace(/\/+$/, '')
+  : 'https://ce9wvhakoaezqngxez6qx1b3.fra.prisma.build';
+
+const DEFAULT_THRESHOLDS = {
+  temperature: { min: 20.0, max: 24.0, unit: '°C' },
+  humidity: { min: 85.0, max: 95.0, unit: '%' },
+  co2: { min: 0, max: 800, unit: 'ppm' },
+  light: { min: 200, max: 500, unit: 'lux' },
+  moisture: { min: 55, max: 70, unit: '%' },
+};
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('overview');
@@ -19,6 +31,25 @@ export default function App() {
   const [batches, setBatches] = useState([]);
   const [selectedRange, setSelectedRange] = useState(24);
   const [loading, setLoading] = useState(true);
+
+  // Active calibration & alerting thresholds (20/80 rule: reactive state persisted in localStorage)
+  const [thresholds, setThresholds] = useState(() => {
+    try {
+      const saved = localStorage.getItem('mush_ai_thresholds');
+      return saved ? { ...DEFAULT_THRESHOLDS, ...JSON.parse(saved) } : DEFAULT_THRESHOLDS;
+    } catch {
+      return DEFAULT_THRESHOLDS;
+    }
+  });
+
+  const handleSaveThresholds = (newThresholds) => {
+    setThresholds(newThresholds);
+    try {
+      localStorage.setItem('mush_ai_thresholds', JSON.stringify(newThresholds));
+    } catch (err) {
+      console.warn('Could not save thresholds to localStorage:', err);
+    }
+  };
 
   // 1. Fetch latest real-time status + hardware heartbeat
   const fetchStatus = async () => {
@@ -143,15 +174,15 @@ export default function App() {
       <main>
         {activeTab === 'overview' && (
           <>
-            <HeroBanner telemetry={status} health={health} farmerName="Caroline" />
+            <HeroBanner telemetry={status} health={health} farmerName="Caroline" thresholds={thresholds} />
             <SystemHealthStrip telemetry={status} health={health} />
             <GrowCycleStepper activeBatch={activeBatch} />
-            <HistoricalTrend history={history} telemetry={status} />
+            <HistoricalTrend history={history} telemetry={status} thresholds={thresholds} />
           </>
         )}
 
         {activeTab === 'monitoring' && (
-          <LiveMonitoringView telemetry={status} health={health} />
+          <LiveMonitoringView telemetry={status} health={health} thresholds={thresholds} />
         )}
 
         {activeTab === 'batches' && (
@@ -167,11 +198,15 @@ export default function App() {
             history={history}
             selectedRange={selectedRange}
             onSelectRange={handleSelectRange}
+            thresholds={thresholds}
           />
         )}
 
         {activeTab === 'settings' && (
-          <SettingsView />
+          <SettingsView
+            thresholds={thresholds}
+            onSave={handleSaveThresholds}
+          />
         )}
       </main>
     </div>

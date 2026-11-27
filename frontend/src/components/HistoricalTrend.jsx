@@ -10,7 +10,7 @@ import {
   CartesianGrid,
 } from 'recharts';
 
-export default function HistoricalTrend({ history = [], telemetry }) {
+export default function HistoricalTrend({ history = [], telemetry, thresholds }) {
   const chartData = history.map((item) => {
     const d = new Date(item.timestamp || item.time || Date.now());
     return {
@@ -20,26 +20,35 @@ export default function HistoricalTrend({ history = [], telemetry }) {
     };
   });
 
+  const th = thresholds || {
+    temperature: { min: 20, max: 24 },
+    humidity: { min: 85, max: 95 },
+    co2: { min: 0, max: 800 },
+  };
+
   const alerts = [];
   if (telemetry) {
-    if (telemetry.co2 > 800) {
+    const co2Max = th.co2?.max ?? 800;
+    if (telemetry.co2 > co2Max) {
       alerts.push({
         level: 'warn',
-        text: `CO₂ elevated (${telemetry.co2} ppm) — check ventilation schedule`,
+        text: `CO₂ elevated (${telemetry.co2} ppm) — threshold is ${co2Max} ppm`,
         time: 'Active now',
       });
     } else {
       alerts.push({
         level: 'ok',
-        text: `CO₂ levels nominal (${telemetry.co2 || 450} ppm) for fruiting chamber`,
+        text: `CO₂ levels nominal (${telemetry.co2 || 450} ppm) for chamber`,
         time: 'Stable',
       });
     }
 
-    if (telemetry.temperature < 20 || telemetry.temperature > 24) {
+    const tempMin = th.temperature?.min ?? 20;
+    const tempMax = th.temperature?.max ?? 24;
+    if (telemetry.temperature < tempMin || telemetry.temperature > tempMax) {
       alerts.push({
         level: 'warn',
-        text: `Chamber temperature (${telemetry.temperature}°C) outside optimal 20–24°C target`,
+        text: `Chamber temperature (${telemetry.temperature}°C) outside target ${tempMin}–${tempMax}°C`,
         time: 'Active now',
       });
     } else {
@@ -50,10 +59,12 @@ export default function HistoricalTrend({ history = [], telemetry }) {
       });
     }
 
-    if (telemetry.humidity < 85) {
+    const humMin = th.humidity?.min ?? 85;
+    const humMax = th.humidity?.max ?? 95;
+    if (telemetry.humidity < humMin || telemetry.humidity > humMax) {
       alerts.push({
         level: 'warn',
-        text: `Humidity low (${telemetry.humidity}%) — target 85–95%`,
+        text: `Humidity (${telemetry.humidity}%) outside target ${humMin}–${humMax}%`,
         time: 'Active now',
       });
     }
