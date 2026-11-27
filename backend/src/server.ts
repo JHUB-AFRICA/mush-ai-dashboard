@@ -4,17 +4,20 @@
  * The tables are created automatically on first use.
  */
 import { SQL } from "bun";
-import service from "./service.ts";
 
 let dbUrl = process.env.DATABASE_URL;
 let port = Number(process.env.PORT) || 5000;
 
-try {
-  const loaded = service.load();
-  if (loaded?.db?.url) dbUrl = loaded.db.url;
-  if (typeof service.port === "function") port = service.port();
-} catch {
-  // Running standalone or containerized outside Prisma Composer
+// If DATABASE_URL is not set via environment (e.g. in Prisma Cloud), load from Composer
+if (!dbUrl) {
+  try {
+    const { default: service } = await import("./service.ts");
+    const loaded = service.load();
+    if (loaded?.db?.url) dbUrl = loaded.db.url;
+    if (typeof service.port === "function") port = service.port();
+  } catch {
+    // Running standalone or containerized outside Prisma Composer
+  }
 }
 
 if (!dbUrl) {

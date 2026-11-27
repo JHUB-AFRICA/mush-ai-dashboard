@@ -1,17 +1,10 @@
 FROM oven/bun:1-alpine
-WORKDIR /app
-
-# Copy package manifests for dependency resolution
-COPY package.json package-lock.json ./
-COPY backend/package.json ./backend/
-
-# Install project dependencies
-RUN bun install
-
-# Copy backend source code
-COPY backend/ ./backend/
-
 WORKDIR /app/backend
+
+# Copy backend application source and schema
+COPY backend/package.json ./
+COPY backend/src/ ./src/
+COPY backend/prisma/ ./prisma/
 
 EXPOSE 5000
 ENV PORT=5000
