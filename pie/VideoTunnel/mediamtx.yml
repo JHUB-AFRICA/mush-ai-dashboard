@@ -1,0 +1,20 @@
+logLevel: warn
+
+# Enable browser-friendly WebRTC output
+webrtc: yes
+webrtcAddress: :8889
+
+# Disable unused protocols to save Raspberry Pi RAM
+rtsp: no
+rtmp: no
+hls: no
+srt: no
+
+paths:
+  vigi:
+    # Replaced automatically at runtime from .env
+    source: __RTSP_SOURCE_URL__
+    # Pulls video ONLY when a viewer opens the iframe (saves Mini Wi-Fi data)
+    sourceOnDemand: yes
+    sourceOnDemandCloseAfter: 10s
+

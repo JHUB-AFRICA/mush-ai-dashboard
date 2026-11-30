@@ -1,0 +1,16 @@
+[Unit]
+Description=TP-Link VIGI MediaMTX + Cloudflare Quick Tunnel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/VideoTunnel
+ExecStart=/home/pi/VideoTunnel/start-stream.sh
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+
