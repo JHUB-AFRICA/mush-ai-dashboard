@@ -19,7 +19,7 @@ static const char* NODE_NAME     = "bridgeai";     // target node label
 static const char* SOURCE_HINT   = "toppie";       // e.g., "toppie" or "leftpie"
 
 // Timing & retry controls (staggered per camera to reduce Wi-Fi bursts)
-static const unsigned long CAPTURE_INTERVAL_MS = 14400000UL; // 15s between cycles
+static const unsigned long CAPTURE_INTERVAL_MS = 3600000; // 15s between cycles
 static const unsigned long CAPTURE_OFFSET_MS   = 0;     // cam01: 0, cam02: 2000, cam03: 4000, cam04: 6000
 static const int MAX_UPLOAD_RETRIES            = 3;
 static const int HTTP_TIMEOUT_MS               = 10000;
