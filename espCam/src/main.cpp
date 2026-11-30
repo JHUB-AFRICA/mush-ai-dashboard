@@ -6,8 +6,8 @@
 // ---------------------------------------------------------------------------
 // 1. Per-Camera & Network Settings (Customize per ESP32-CAM unit)
 // ---------------------------------------------------------------------------
-static const char* WIFI_SSID = "BridgeAi";
-static const char* WIFI_PASS = "123456789";
+static const char* WIFI_SSID = "XXXXX";
+static const char* WIFI_PASS = "XXXXXXXX";
 
 // Raspberry Pi HTTP bridge endpoint
 static const char* UPLOAD_URL = "http://192.168.100.240:8000/upload";
