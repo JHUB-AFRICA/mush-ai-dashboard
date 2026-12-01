@@ -8,6 +8,7 @@ import LiveMonitoringView from './components/LiveMonitoringView';
 import BatchesView from './components/BatchesView';
 import GraphsView from './components/GraphsView';
 import SettingsView from './components/SettingsView';
+import CameraGalleryView from './components/CameraGalleryView';
 
 // Resolve backend API URL from environment variable (VITE_API_URL) with fallback to Prisma Cloud preview URL
 const rawApiBase = import.meta.env.VITE_API_URL;
@@ -155,6 +156,7 @@ export default function App() {
           {[
             { id: 'overview', label: 'Overview' },
             { id: 'monitoring', label: 'Live Monitoring' },
+            { id: 'cameras', label: 'Cameras' },		  
             { id: 'batches', label: 'Batches' },
             { id: 'graphs', label: 'Graphs & Export' },
             { id: 'settings', label: 'Settings' },
@@ -184,6 +186,8 @@ export default function App() {
         {activeTab === 'monitoring' && (
           <LiveMonitoringView telemetry={status} health={health} thresholds={thresholds} />
         )}
+	
+	{activeTab === 'cameras' && <CameraGalleryView apiBase={API_BASE} />}
 
         {activeTab === 'batches' && (
           <BatchesView

@@ -4,7 +4,7 @@ const DEFAULT_TARGETS = {
   temperature: { min: 20.0, max: 24.0, unit: '°C', label: 'Avg. Temperature' },
   humidity: { min: 85.0, max: 95.0, unit: '%', label: 'Avg. Humidity' },
   co2: { min: 0, max: 800, unit: 'ppm', label: 'Avg. CO₂' },
-  light: { min: 200, max: 500, unit: 'lux', label: 'Avg. Light' },
+  light: { min: 200, max: 500, unit: 'lux', label: 'Avg. Light' }
 };
 
 function getChipStatus(varKey, val, targets) {

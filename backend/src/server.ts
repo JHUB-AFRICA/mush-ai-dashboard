@@ -3,7 +3,7 @@
  * Connects via DATABASE_URL environment variable or Composer (service.load()).
  * The tables are created automatically on first use.
  */
-import { SQL } from "bun";
+import { SQL, S3Client } from "bun";
 
 let dbUrl: string | undefined;
 let port = Number(process.env.PORT) || 5000;
@@ -119,6 +119,17 @@ const CORS_HEADERS = {
 const reply = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: CORS_HEADERS });
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+const s3 = process.env.S3_BUCKET
+  ? new S3Client({
+      endpoint: process.env.S3_ENDPOINT,
+      accessKeyId: process.env.S3_ACCESS_KEY_ID,
+      secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
+      bucket: process.env.S3_BUCKET,
+      region: process.env.S3_REGION ?? "auto",
+    })
+  : null;
+
 
 Bun.serve({
   port,
@@ -288,6 +299,23 @@ Bun.serve({
       if (req.method === "GET" && url.pathname.startsWith("/api/commands/")) {
         return reply({ success: true, commands: [] });
       }
+
+      // 7. Latest camera photos from the bucket
+if (req.method === "GET" && url.pathname === "/api/captures") {
+  if (!s3) return reply({ success: false, error: "S3 not configured" }, 503);
+  const res: any = await s3.list({ prefix: "esp-captures/", maxKeys: 1000 });
+  const captures = (res.contents ?? [])
+    .filter((o: any) => o.key.endsWith(".jpg"))
+    .sort((a: any, b: any) => +new Date(b.lastModified) - +new Date(a.lastModified))
+    .slice(0, 12)
+    .map((o: any) => ({
+      key: o.key,
+      cam: o.key.split("/")[2] ?? "cam",
+      takenAt: new Date(o.lastModified).toISOString(),
+      url: s3.presign(o.key, { expiresIn: 3600 }),
+    }));
+  return reply({ success: true, captures });
+}
 
       return new Response("Not Found", { status: 404, headers: CORS_HEADERS });
     } catch (error) {
