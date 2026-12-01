@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import LiveStreamCard from './LiveStreamCard';
 
 export default function CameraGalleryView({ apiBase }) {
   const [captures, setCaptures] = useState([]);
@@ -25,6 +26,8 @@ export default function CameraGalleryView({ apiBase }) {
     <div>
       <h3 style={{ fontFamily: 'Fraunces, serif', fontSize: 24, color: '#2B2318' }}>Cameras</h3>
       <p style={{ color: '#8A8270', fontSize: 13, marginBottom: 20 }}>Latest photos from the chamber.</p>
+	
+	<LiveStreamCard apiBase={apiBase} />
       {error && <div className="card">Could not load photos: {error}</div>}
       <div className="cap-grid">
         {captures.map((c) => (
