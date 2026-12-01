@@ -5,19 +5,22 @@
  */
 import { SQL } from "bun";
 
-let dbUrl = process.env.DATABASE_URL;
+let dbUrl: string | undefined;
 let port = Number(process.env.PORT) || 5000;
 
-// If DATABASE_URL is not set via environment (e.g. in Prisma Cloud), load from Composer
+// 1. Try Prisma Composer first (used automatically in Prisma Cloud deploys)
+try {
+  const { default: service } = await import("./service.ts");
+  const loaded = service.load();
+  if (loaded?.db?.url) dbUrl = loaded.db.url;
+  if (typeof service.port === "function") port = service.port();
+} catch {
+  // Running locally or outside Prisma Composer
+}
+
+// 2. Fallback to .env DATABASE_URL (for local laptop / Docker testing)
 if (!dbUrl) {
-  try {
-    const { default: service } = await import("./service.ts");
-    const loaded = service.load();
-    if (loaded?.db?.url) dbUrl = loaded.db.url;
-    if (typeof service.port === "function") port = service.port();
-  } catch {
-    // Running standalone or containerized outside Prisma Composer
-  }
+  dbUrl = process.env.DATABASE_URL;
 }
 
 if (!dbUrl) {
