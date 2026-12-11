@@ -6,21 +6,25 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-// ---------- 1. Settings you edit per camera ----------
-static const char* WIFI_SSID  = "XXXXXX";
-static const char* WIFI_PASS  = "XXXXXXXX";
+static const char* WIFI_SSID  = "BridgeAi";
+static const char* WIFI_PASS  = "123456789";
+
+static const char* SERVER_IP    = "192.168.100.240";
+static const uint16_t SERVER_PORT = 8000;
 
 static const char* CAM_ID      = "cam02";
 static const char* NODE_NAME   = "bridgeai";
 static const char* SOURCE_HINT = "left1pie";
 
-static const uint64_t SLEEP_INTERVAL_US   = 30ULL * 60ULL * 1000000ULL; // 30 mins
-static const uint32_t CAPTURE_OFFSET_MS   = 20000;     // cam02: 20000, cam03: 40000
-static const int      MAX_UPLOAD_RETRIES  = 3;
-static const int      HTTP_TIMEOUT_MS     = 10000;
-static const int      WARMUP_FRAMES       = 3;
+static const uint32_t SCHEDULE_INTERVAL_MS  = 8UL * 60UL * 60UL * 1000UL;
+static const uint64_t LIGHT_SLEEP_POLL_US   = 1500ULL * 1000ULL;
+static const uint32_t CAPTURE_OFFSET_MS     = 20000;
+static const int      MAX_UPLOAD_RETRIES    = 3;
+static const int      HTTP_TIMEOUT_MS       = 10000;
+static const int      WARMUP_FRAMES         = 3;
+static const uint32_t COMMAND_POLL_MS       = 1500;
+static const uint32_t STREAM_FRAME_DELAY    = 80;
 
-// ---------- 2. Camera Pins ----------
 #if defined(CAMERA_MODEL_XIAO_ESP32S3)
   #define PWDN_GPIO_NUM   -1
   #define RESET_GPIO_NUM  -1
@@ -59,13 +63,16 @@ static const int      WARMUP_FRAMES       = 3;
   #define FLASH_LED_GPIO   4
 #endif
 
-// ---------- Shared Pipeline Payload ----------
 struct CapturePayload {
   uint8_t* data;
   size_t   len;
   char     mac[18];
   const char* hint;
 };
+
+static volatile bool g_camInitialized = false;
+static uint64_t g_lastScheduledCaptureUs = 0;
+static bool g_hasCapturedOnce = false;
 
 static void fillMacString(char* out, size_t outSize) {
   uint8_t mac[6];
@@ -75,19 +82,23 @@ static void fillMacString(char* out, size_t outSize) {
 }
 
 static void powerDownCameraHardware() {
-  esp_camera_deinit();
+  if (g_camInitialized) {
+    esp_camera_deinit();
+    g_camInitialized = false;
+  }
   if (PWDN_GPIO_NUM >= 0) {
-  pinMode(PWDN_GPIO_NUM, OUTPUT);
-  digitalWrite(PWDN_GPIO_NUM, HIGH);
+    pinMode(PWDN_GPIO_NUM, OUTPUT);
+    digitalWrite(PWDN_GPIO_NUM, HIGH);
   }
 }
 
 static bool initCameraZeroOverflow() {
-  // Power up OV2640 sensor cleanly
+  if (g_camInitialized) return true;
+
   if (PWDN_GPIO_NUM >= 0) {
-	pinMode(PWDN_GPIO_NUM, OUTPUT);
-	digitalWrite(PWDN_GPIO_NUM, LOW);
-	vTaskDelay(pdMS_TO_TICKS(100));
+    pinMode(PWDN_GPIO_NUM, OUTPUT);
+    digitalWrite(PWDN_GPIO_NUM, LOW);
+    vTaskDelay(pdMS_TO_TICKS(100));
   }
 
   camera_config_t config = {};
@@ -102,13 +113,12 @@ static bool initCameraZeroOverflow() {
   config.pin_sccb_sda = SIOD_GPIO_NUM; config.pin_sccb_scl = SIOC_GPIO_NUM;
   config.pin_pwdn = PWDN_GPIO_NUM;   config.pin_reset = RESET_GPIO_NUM;
 
-  // 8 MHz XCLK + DRAM buffer avoids SPI PSRAM DMA stalls (root cause of FB-OVF)
   config.xclk_freq_hz = 8000000;
   config.pixel_format = PIXFORMAT_JPEG;
-  
-    if (psramFound()) {
-    config.frame_size   = FRAMESIZE_SVGA; // 800x600 (~25–45 KB) or FRAMESIZE_XGA (1024x768, ~45–80 KB)
-    config.jpeg_quality = 10;             // Lower number = sharper image (10–12 is ideal)
+
+  if (psramFound()) {
+    config.frame_size   = FRAMESIZE_SVGA;
+    config.jpeg_quality = 10;
     config.fb_count     = 1;
     config.fb_location  = CAMERA_FB_IN_PSRAM;
     config.grab_mode    = CAMERA_GRAB_WHEN_EMPTY;
@@ -132,14 +142,14 @@ static bool initCameraZeroOverflow() {
     s->set_exposure_ctrl(s, 1);
     s->set_gain_ctrl(s, 1);
   }
+  g_camInitialized = true;
   return true;
 }
 
-// ---------- Step 1: Connect Wi-Fi ----------
 static bool stepConnectWiFi(uint32_t timeoutMs = 15000) {
-  Serial.println("[STEP 1] Connecting Wi-Fi...");
   if (WiFi.status() == WL_CONNECTED) return true;
 
+  Serial.println("[WIFI] Connecting...");
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
@@ -151,17 +161,15 @@ static bool stepConnectWiFi(uint32_t timeoutMs = 15000) {
   }
 
   if (WiFi.status() == WL_CONNECTED) {
-    Serial.printf("[STEP 1] Wi-Fi OK | IP=%s RSSI=%d\n",
+    Serial.printf("[WIFI] Connected | IP=%s RSSI=%d\n",
                   WiFi.localIP().toString().c_str(), WiFi.RSSI());
     return true;
   }
-  Serial.println("[STEP 1] Wi-Fi timeout");
+  Serial.println("[WIFI] Connection timeout");
   return false;
 }
 
-// ---------- Step 2: Capture Frame & Immediately Cut Camera Power ----------
-static bool stepCaptureFrame(CapturePayload& out) {
-  Serial.println("[STEP 2] Initializing camera...");
+static bool stepCaptureFrame(CapturePayload& out, bool keepCamOnForStream = false) {
   bool camOk = false;
   for (int attempt = 1; attempt <= 3 && !camOk; attempt++) {
     camOk = initCameraZeroOverflow();
@@ -172,7 +180,6 @@ static bool stepCaptureFrame(CapturePayload& out) {
   }
   if (!camOk) return false;
 
-  // Drain warmup frames immediately without long delays so DMA never overflows
   for (int i = 0; i < WARMUP_FRAMES; i++) {
     camera_fb_t* warmFb = esp_camera_fb_get();
     if (warmFb) esp_camera_fb_return(warmFb);
@@ -182,16 +189,16 @@ static bool stepCaptureFrame(CapturePayload& out) {
   camera_fb_t* fb = esp_camera_fb_get();
   if (!fb || !fb->buf || fb->len == 0) {
     if (fb) esp_camera_fb_return(fb);
-    powerDownCameraHardware();
-    Serial.println("[STEP 2] Frame capture failed");
+    if (!keepCamOnForStream) powerDownCameraHardware();
+    Serial.println("[CAM] Frame capture failed");
     return false;
   }
 
   out.data = (uint8_t*)malloc(fb->len);
   if (!out.data) {
     esp_camera_fb_return(fb);
-    powerDownCameraHardware();
-    Serial.println("[STEP 2] Out of memory");
+    if (!keepCamOnForStream) powerDownCameraHardware();
+    Serial.println("[CAM] Out of memory");
     return false;
   }
 
@@ -199,16 +206,15 @@ static bool stepCaptureFrame(CapturePayload& out) {
   out.len = fb->len;
   esp_camera_fb_return(fb);
 
-  // Immediately shut down camera hardware before Wi-Fi upload starts
-  powerDownCameraHardware();
-  Serial.printf("[STEP 2] Captured %u bytes & powered down camera\n", (unsigned)out.len);
+  if (!keepCamOnForStream) {
+    powerDownCameraHardware();
+  }
+  Serial.printf("[CAM] Captured %u bytes\n", (unsigned)out.len);
   return true;
 }
 
-// ---------- Step 3: Upload JPEG via HTTP POST ----------
 static bool stepUploadFrame(const CapturePayload& payload) {
-  Serial.println("[STEP 3] Uploading frame to Raspberry Pi...");
-  String url = String("/upload?cam=") +  CAM_ID + "&pos=" + payload.hint +
+  String url = String("/upload?cam=") + CAM_ID + "&pos=" + payload.hint +
                "&node=" + NODE_NAME + "&ts=" + String(millis());
 
   for (int attempt = 1; attempt <= MAX_UPLOAD_RETRIES; attempt++) {
@@ -220,7 +226,7 @@ static bool stepUploadFrame(const CapturePayload& payload) {
     WiFiClient client;
     HTTPClient http;
     http.setTimeout(HTTP_TIMEOUT_MS);
-    if (!http.begin(client,"192.168.100.240",8000, url)) {
+    if (!http.begin(client, SERVER_IP, SERVER_PORT, url)) {
       vTaskDelay(pdMS_TO_TICKS(500 * attempt));
       continue;
     }
@@ -237,64 +243,159 @@ static bool stepUploadFrame(const CapturePayload& payload) {
     http.end();
 
     if (code >= 200 && code < 300) {
-      Serial.printf("[STEP 3] Upload OK | HTTP %d | %s\n", code, resp.c_str());
+      Serial.printf("[UPLOAD] OK | HTTP %d\n", code);
       return true;
     }
-    Serial.printf("[STEP 3] Retry %d/%d failed (HTTP %d): %s\n",
-                  attempt, MAX_UPLOAD_RETRIES, code, resp.c_str());
+    Serial.printf("[UPLOAD] Retry %d/%d failed (HTTP %d)\n",
+                  attempt, MAX_UPLOAD_RETRIES, code);
     vTaskDelay(pdMS_TO_TICKS(700 * attempt));
   }
   return false;
 }
 
-// ---------- Step 4: Enter 30-Minute Deep Sleep ----------
-static void stepEnterDeepSleep() {
-  Serial.println("[STEP 4] Entering 30-minute deep sleep...");
-  Serial.flush();
+static void captureAndUploadOnce(const char* mac, const char* hint) {
+  CapturePayload payload = {};
+  payload.hint = hint;
+  strlcpy(payload.mac, mac, sizeof(payload.mac));
 
-  powerDownCameraHardware();
-  WiFi.disconnect(true);
-  WiFi.mode(WIFI_OFF);
-  vTaskDelay(pdMS_TO_TICKS(100));
-
-  esp_sleep_enable_timer_wakeup(SLEEP_INTERVAL_US);
-  esp_deep_sleep_start();
+  if (stepCaptureFrame(payload, false)) {
+    vTaskDelay(pdMS_TO_TICKS(150));
+    stepUploadFrame(payload);
+    free(payload.data);
+    payload.data = nullptr;
+  }
 }
 
-// ---------- Main FreeRTOS Pipeline Task ----------
+static String pollServerCommand(const char* mac) {
+  if (WiFi.status() != WL_CONNECTED && !stepConnectWiFi(10000)) return "";
+
+  String url = String("/command?cam=") + CAM_ID + "&node=" + NODE_NAME;
+  WiFiClient client;
+  HTTPClient http;
+  http.setTimeout(4000);
+  if (!http.begin(client, SERVER_IP, SERVER_PORT, url)) return "";
+
+  http.addHeader("X-Cam-Id", CAM_ID);
+  http.addHeader("X-Cam-Mac", mac);
+  http.addHeader("X-Node-Name", NODE_NAME);
+
+  int code = http.GET();
+  String cmd = (code == 200) ? http.getString() : "";
+  http.end();
+  cmd.trim();
+  cmd.toLowerCase();
+  return cmd;
+}
+
+static void streamLiveToServer(const char* mac) {
+  Serial.println("[STREAM] Starting live stream");
+  WiFi.setSleep(false);
+
+  if (!initCameraZeroOverflow()) {
+    Serial.println("[STREAM] Camera init failed");
+    return;
+  }
+
+  for (int i = 0; i < WARMUP_FRAMES; i++) {
+    camera_fb_t* warmFb = esp_camera_fb_get();
+    if (warmFb) esp_camera_fb_return(warmFb);
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+
+  uint32_t lastCmdCheck = millis();
+  while (true) {
+    if (WiFi.status() != WL_CONNECTED && !stepConnectWiFi(8000)) {
+      break;
+    }
+
+    if (millis() - lastCmdCheck >= COMMAND_POLL_MS) {
+      lastCmdCheck = millis();
+      String cmd = pollServerCommand(mac);
+      if (cmd == "stop" || cmd == "idle" || cmd == "sleep") {
+        Serial.printf("[STREAM] Stopped by server: %s\n", cmd.c_str());
+        break;
+      }
+    }
+
+    camera_fb_t* fb = esp_camera_fb_get();
+    if (fb && fb->buf && fb->len > 0) {
+      String url = String("/stream?cam=") + CAM_ID + "&node=" + NODE_NAME + "&ts=" + String(millis());
+      WiFiClient client;
+      HTTPClient http;
+      http.setTimeout(3000);
+      if (http.begin(client, SERVER_IP, SERVER_PORT, url)) {
+        http.addHeader("Content-Type", "image/jpeg");
+        http.addHeader("X-Cam-Id", CAM_ID);
+        http.addHeader("X-Cam-Mac", mac);
+        http.addHeader("X-Node-Name", NODE_NAME);
+        http.POST(fb->buf, fb->len);
+        http.end();
+      }
+      esp_camera_fb_return(fb);
+    } else if (fb) {
+      esp_camera_fb_return(fb);
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(STREAM_FRAME_DELAY));
+  }
+
+  powerDownCameraHardware();
+  Serial.println("[STREAM] Live stream ended");
+}
+
+static void enterLightSleepInterval(uint64_t sleepUs) {
+  powerDownCameraHardware();
+  WiFi.setSleep(true);
+  Serial.flush();
+
+  esp_sleep_enable_timer_wakeup(sleepUs);
+  esp_light_sleep_start();
+
+  WiFi.setSleep(false);
+}
+
+static bool isScheduledCaptureDue() {
+  uint64_t nowUs = esp_timer_get_time();
+  if (!g_hasCapturedOnce) return true;
+  return (nowUs - g_lastScheduledCaptureUs) >= (uint64_t)SCHEDULE_INTERVAL_MS * 1000ULL;
+}
+
 static void cameraPipelineTask(void* pvParameters) {
-  esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
-  bool isScheduledWake = (cause == ESP_SLEEP_WAKEUP_TIMER);
-
-  CapturePayload payload = {};
-  payload.hint = isScheduledWake ? SOURCE_HINT : "boottest";
-
-  Serial.printf("\n[BOOT] cam=%s | wake_mode=%s\n", CAM_ID, payload.hint);
+  char mac[18] = {0};
 
   if (CAPTURE_OFFSET_MS > 0) {
     vTaskDelay(pdMS_TO_TICKS(CAPTURE_OFFSET_MS));
   }
 
-  // Step 1: Network
   if (stepConnectWiFi(15000)) {
-    fillMacString(payload.mac, sizeof(payload.mac));
-    vTaskDelay(pdMS_TO_TICKS(200)); // Clear await before hardware init
-
-    // Step 2: Camera Capture (Isolated from Wi-Fi traffic)
-    if (stepCaptureFrame(payload)) {
-      vTaskDelay(pdMS_TO_TICKS(200)); // Clear await before network POST
-
-      // Step 3: HTTP Upload
-      stepUploadFrame(payload);
-      free(payload.data);
-      payload.data = nullptr;
-    }
+    fillMacString(mac, sizeof(mac));
+    captureAndUploadOnce(mac, "boottest");
+    g_lastScheduledCaptureUs = esp_timer_get_time();
+    g_hasCapturedOnce = true;
   }
 
-  vTaskDelay(pdMS_TO_TICKS(200)); // Clear await before sleep shutdown
-  // Step 4: Deep Sleep
-  stepEnterDeepSleep();
-  vTaskDelete(NULL);
+  while (true) {
+    if (stepConnectWiFi(10000)) {
+      if (mac[0] == '\0') {
+        fillMacString(mac, sizeof(mac));
+      }
+
+      if (isScheduledCaptureDue()) {
+        captureAndUploadOnce(mac, SOURCE_HINT);
+        g_lastScheduledCaptureUs = esp_timer_get_time();
+        g_hasCapturedOnce = true;
+      }
+
+      String cmd = pollServerCommand(mac);
+      if (cmd == "snap" || cmd == "capture") {
+        captureAndUploadOnce(mac, "on_demand");
+      } else if (cmd == "stream") {
+        streamLiveToServer(mac);
+      }
+    }
+
+    enterLightSleepInterval(LIGHT_SLEEP_POLL_US);
+  }
 }
 
 void setup() {
@@ -302,16 +403,14 @@ void setup() {
   vTaskDelay(pdMS_TO_TICKS(300));
 
   if (FLASH_LED_GPIO >= 0) {
-	pinMode(FLASH_LED_GPIO, OUTPUT);
-	digitalWrite(FLASH_LED_GPIO, LOW);
+    pinMode(FLASH_LED_GPIO, OUTPUT);
+    digitalWrite(FLASH_LED_GPIO, LOW);
   }
   if (PWDN_GPIO_NUM >= 0) {
-	pinMode(PWDN_GPIO_NUM, OUTPUT);
-	 digitalWrite(PWDN_GPIO_NUM, HIGH); // Keep camera off until Step 2
-	}
+    pinMode(PWDN_GPIO_NUM, OUTPUT);
+    digitalWrite(PWDN_GPIO_NUM, HIGH);
+  }
 
-
-  // Pin pipeline task to Core 1 (Core 0 handles Wi-Fi/TCP stack)
   xTaskCreatePinnedToCore(
       cameraPipelineTask,
       "CamPipeline",
@@ -326,4 +425,3 @@ void setup() {
 void loop() {
   vTaskDelay(pdMS_TO_TICKS(1000));
 }
-
