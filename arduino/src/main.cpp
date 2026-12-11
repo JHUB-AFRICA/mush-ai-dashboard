@@ -7,7 +7,7 @@
 
 // Force IRremote to use AVR Timer 1 before including headers
 #define IR_USE_AVR_TIMER1
-
+#include <Arduino.h>
 #include <IRremote.hpp>
 #include <SoftwareSerial.h>
 #include <Wire.h>
