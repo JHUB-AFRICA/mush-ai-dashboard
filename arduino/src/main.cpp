@@ -132,6 +132,7 @@ struct RelayPID {
   unsigned long windowSizeMs;
   float outputPercent; // 0.0 to 100.0
   bool reverseActing;  // true when actuator turns ON as measurement rises above setpoint
+  bool initialized;
 
   RelayPID(
     float p,
@@ -151,12 +152,14 @@ struct RelayPID {
       windowStartMs(0),
       windowSizeMs(winMs),
       outputPercent(0.0f),
-      reverseActing(reverse) {}
+      reverseActing(reverse),
+      initialized(false) {}
 
   bool update(float measured, unsigned long nowMs) {
-    if (windowStartMs == 0) {
+    if (!initialized) {
       windowStartMs = nowMs;
       lastComputeMs = nowMs;
+      initialized = true;
     }
 
     if (nowMs - lastComputeMs >= 1000) {
@@ -196,6 +199,7 @@ struct RelayPID {
     outputPercent = 0.0f;
     lastComputeMs = nowMs;
     windowStartMs = nowMs;
+    initialized = true;
   }
 };
 
@@ -251,6 +255,19 @@ unsigned long lastSensorRead = 0;
 unsigned long lastSerialSend = 0;
 unsigned long lastMarqueeScroll = 0;
 unsigned long lastIrPressTime = 0;
+
+// Non-blocking command line buffers (USB Serial & Bluetooth)
+const size_t CMD_BUF_SIZE = 24;
+char piCmdBuf[CMD_BUF_SIZE];
+size_t piCmdIdx = 0;
+bool piCmdOverflow = false;
+
+char btCmdBuf[CMD_BUF_SIZE];
+size_t btCmdIdx = 0;
+bool btCmdOverflow = false;
+
+// Forward declarations required in .cpp
+void updateLCDDisplay();
 
 // ============================================================
 // CONTINUOUS SENSOR MARQUEE MESSAGE
@@ -487,6 +504,8 @@ int readMQ135Ppm() {
 
   if (ppm < 0.0f) {
     ppm = 0.0f;
+  } else if (ppm > 9999.0f) {
+    ppm = 9999.0f;
   }
 
   return (int)round(ppm);
@@ -509,6 +528,9 @@ int readLdrLux() {
 
   if (lux < 1.0f) {
     return 0;
+  }
+  if (lux > 9999.0f) {
+    lux = 9999.0f;
   }
 
   return (int)round(lux);
@@ -630,7 +652,7 @@ void updateLCDDisplay() {
 
     setLcdCursor(0, 0);
 
-    lcdPrintString("SmartMushroom Live");
+    lcdPrintString("SmartMushroom   ");
 
     setLcdCursor(0, 1);
 
@@ -657,11 +679,14 @@ void updateLCDDisplay() {
 
   else if (currentLcdPage == 1) {
 
+    char valBuf[10];
+
     setLcdCursor(0, 0);
 
     lcdPrintString("Temp : ");
     if (shtcConnected) {
-      lcdPrintString(String(temperature, 1).c_str());
+      dtostrf(temperature, 1, 1, valBuf);
+      lcdPrintString(valBuf);
       lcdPrintString("C");
     } else {
       lcdPrintString("N/A");
@@ -671,7 +696,8 @@ void updateLCDDisplay() {
 
     lcdPrintString("Humid: ");
     if (shtcConnected) {
-      lcdPrintString(String(humidity, 1).c_str());
+      dtostrf(humidity, 1, 1, valBuf);
+      lcdPrintString(valBuf);
       lcdPrintString("%");
     } else {
       lcdPrintString("N/A");
@@ -684,16 +710,15 @@ void updateLCDDisplay() {
 
   else if (currentLcdPage == 2) {
 
-    setLcdCursor(0, 0);
+    char lineBuf[17];
 
-    lcdPrintString("CO2  : ");
-    lcdPrintString(String(co2Value).c_str());
-    lcdPrintString(" PPM");
+    setLcdCursor(0, 0);
+    snprintf(lineBuf, sizeof(lineBuf), "CO2  : %d PPM", co2Value);
+    lcdPrintString(lineBuf);
 
     setLcdCursor(0, 1);
-
-    lcdPrintString("Moist: ");
-    lcdPrintString(String(moistureValue).c_str());
+    snprintf(lineBuf, sizeof(lineBuf), "Moist: %d", moistureValue);
+    lcdPrintString(lineBuf);
   }
 
   // ----------------------------------------------------------
@@ -702,10 +727,11 @@ void updateLCDDisplay() {
 
   else if (currentLcdPage == 3) {
 
-    setLcdCursor(0, 0);
+    char lineBuf[17];
 
-    lcdPrintString("Lux  : ");
-    lcdPrintString(String(ldrValue).c_str());
+    setLcdCursor(0, 0);
+    snprintf(lineBuf, sizeof(lineBuf), "Lux  : %d", ldrValue);
+    lcdPrintString(lineBuf);
 
     setLcdCursor(0, 1);
 
@@ -725,13 +751,17 @@ void updateLCDDisplay() {
 
   else if (currentLcdPage == 4) {
 
-    setLcdCursor(0, 0);
+    char lineBuf[17];
 
-    lcdPrintString("Relay R");
-    lcdPrintString(
-      String(selectedRelayIndex + 1).c_str()
+    setLcdCursor(0, 0);
+    snprintf(
+      lineBuf,
+      sizeof(lineBuf),
+      "Relay R%d %s",
+      selectedRelayIndex + 1,
+      autoControlEnabled ? "[AUTO]" : "[MAN]"
     );
-    lcdPrintString(autoControlEnabled ? " [AUTO]" : " [MAN]");
+    lcdPrintString(lineBuf);
 
     setLcdCursor(0, 1);
 
@@ -757,11 +787,32 @@ void updateLCDDisplay() {
 //
 // Commands can come from the Raspberry Pi or HC-06.
 
-void processActuatorCommand(String cmd) {
+void processActuatorCommand(char* rawCmd, Stream& replyStream) {
 
-  cmd.trim();
+  // Trim leading whitespace
+  char* cmd = rawCmd;
+  while (*cmd == ' ' || *cmd == '\t') {
+    cmd++;
+  }
 
-  if (cmd == "AUTO_ON") {
+  // Trim trailing whitespace and normalize to uppercase
+  size_t len = strlen(cmd);
+  while (len > 0 && (cmd[len - 1] == ' ' || cmd[len - 1] == '\t')) {
+    cmd[--len] = '\0';
+  }
+  if (len == 0) {
+    return;
+  }
+
+  for (size_t i = 0; i < len; i++) {
+    if (cmd[i] >= 'a' && cmd[i] <= 'z') {
+      cmd[i] = cmd[i] - ('a' - 'A');
+    }
+  }
+
+  bool valid = true;
+
+  if (strcmp(cmd, "AUTO_ON") == 0) {
     unsigned long nowMs = millis();
     autoControlEnabled = true;
     pidHumidity.resetWindow(nowMs);
@@ -770,76 +821,147 @@ void processActuatorCommand(String cmd) {
     buildLiveTickerText();
   }
 
-  else if (cmd == "AUTO_OFF") {
+  else if (strcmp(cmd, "AUTO_OFF") == 0) {
     autoControlEnabled = false;
     buildLiveTickerText();
   }
 
-  else if (cmd == "RALL_ON") {
+  else if (strcmp(cmd, "RALL_ON") == 0) {
     autoControlEnabled = false;
-    relayState = 0x1F;
-    updateRelays(relayState);
+    updateRelays(0x1F);
   }
 
-  else if (cmd == "RALL_OFF") {
+  else if (strcmp(cmd, "RALL_OFF") == 0) {
     autoControlEnabled = false;
-    relayState = 0x00;
-    updateRelays(relayState);
+    updateRelays(0x00);
   }
 
   else if (
-    cmd.length() >= 5 &&
-    cmd.charAt(0) == 'R' &&
-    cmd.charAt(1) >= '1' &&
-    cmd.charAt(1) <= '5'
+    cmd[0] == 'R' &&
+    cmd[1] >= '1' &&
+    cmd[1] <= '5' &&
+    (strcmp(cmd + 2, "_ON") == 0 || strcmp(cmd + 2, "_OFF") == 0)
   ) {
-
-    int relayNum = cmd.charAt(1) - '0';
+    int relayNum = cmd[1] - '0';
     autoControlEnabled = false;
 
-    if (cmd.endsWith("_ON")) {
-      relayState |= (1 << (relayNum - 1));
+    byte nextState = relayState;
+    if (strcmp(cmd + 2, "_ON") == 0) {
+      nextState |= (1 << (relayNum - 1));
+    } else {
+      nextState &= ~(1 << (relayNum - 1));
     }
 
-    else if (cmd.endsWith("_OFF")) {
-      relayState &= ~(1 << (relayNum - 1));
-    }
+    updateRelays(nextState);
+  }
 
-    updateRelays(relayState);
+  else {
+    valid = false;
+  }
+
+  if (!valid) {
+    replyStream.print("NACK:");
+    replyStream.println(cmd);
+    return;
   }
 
   if (currentLcdPage == 4 || currentLcdPage == 3 || currentLcdPage == 0) {
     updateLCDDisplay();
   }
 
-  Serial.print("ACK:");
-  Serial.println(cmd);
+  replyStream.print("ACK:");
+  replyStream.println(cmd);
+}
+
+void pollSerialCommands(
+  Stream& stream,
+  char* buf,
+  size_t bufSize,
+  size_t& idx,
+  bool& overflow
+) {
+  while (stream.available() > 0) {
+    char c = (char)stream.read();
+    if (c == '\r') {
+      continue;
+    }
+    if (c == '\n') {
+      if (overflow) {
+        overflow = false;
+        idx = 0;
+        stream.println("NACK:OVERFLOW");
+      } else if (idx > 0) {
+        buf[idx] = '\0';
+        idx = 0;
+        processActuatorCommand(buf, stream);
+      }
+    } else if (!overflow) {
+      if (idx < bufSize - 1) {
+        buf[idx++] = c;
+      } else {
+        overflow = true;
+      }
+    }
+  }
 }
 
 // ============================================================
 // TELEMETRY: SEND SENSOR DATA TO RASPBERRY PI AND BLUETOOTH
 // ============================================================
 
+// Streams JSON lines matching pie/telemetryUpload/client.py:
+// - Keys: co2 (ppm), moisture (0-1023 ADC), light (lux),
+//         temperature (C), humidity (%RH), RLY (5-bit mask)
+// - Emits numeric 0.0 for temperature/humidity on SHTC dropout so
+//   client.py MovingAverageFilter & backend dropout detection stay intact.
 void sendTelemetry() {
 
-  String tempJson = shtcConnected ? String(temperature, 1) : "null";
-  String humJson  = shtcConnected ? String(humidity, 1) : "null";
+  char tempBuf[10];
+  char humBuf[10];
+  char telemetry[160];
 
-  String telemetry =
-    "{\"co2\":" + String(co2Value) +
-    ",\"moisture\":" + String(moistureValue) +
-    ",\"light\":" + String(ldrValue) +
-    ",\"temperature\":" + tempJson +
-    ",\"humidity\":" + humJson +
-    ",\"RLY\":" + String(relayState) +
-    ",\"auto\":" + String(autoControlEnabled ? 1 : 0) +
-    "}";
+  float outTemp = shtcConnected ? temperature : 0.0f;
+  float outHum  = shtcConnected ? humidity : 0.0f;
+
+  dtostrf(outTemp, 1, 1, tempBuf);
+  dtostrf(outHum, 1, 1, humBuf);
+
+  snprintf(
+    telemetry,
+    sizeof(telemetry),
+    "{\"co2\":%d,\"moisture\":%d,\"light\":%d,\"temperature\":%s,\"humidity\":%s,\"RLY\":%u,\"auto\":%d,\"shtc\":%d}",
+    co2Value,
+    moistureValue,
+    ldrValue,
+    tempBuf,
+    humBuf,
+    (unsigned int)relayState,
+    autoControlEnabled ? 1 : 0,
+    shtcConnected ? 1 : 0
+  );
 
   // Raspberry Pi receives JSON through the Arduino USB cable.
   Serial.println(telemetry);
 
   // Bluetooth receives the same telemetry.
   btSerial.println(telemetry);
+}
+
+void readSensors(unsigned long nowMs) {
+  bool prevShtcConnected = shtcConnected;
+
+  ldrValue = (int)round(kfLight.update((float)readLdrLux()));
+  co2Value = (int)round(kfCo2.update((float)readMQ135Ppm()));
+  moistureValue = (int)round(kfMoisture.update((float)analogRead(MOISTURE_PIN)));
+
+  readI2CDHT();
+
+  if (!prevShtcConnected && shtcConnected) {
+    pidHumidity.resetWindow(nowMs);
+    pidTemp.resetWindow(nowMs);
+  }
+
+  buildLiveTickerText();
 }
 
 // ============================================================
@@ -875,7 +997,8 @@ void setup() {
   pidCo2.resetWindow(nowMs);
   pidTemp.resetWindow(nowMs);
 
-  buildLiveTickerText();
+  readSensors(nowMs);
+  lastSensorRead = nowMs;
   updateLCDDisplay();
 
   lastIrPressTime = nowMs;
@@ -897,13 +1020,7 @@ void loop() {
 
     lastSensorRead = nowMs;
 
-    ldrValue = (int)round(kfLight.update((float)readLdrLux()));
-    co2Value = (int)round(kfCo2.update((float)readMQ135Ppm()));
-    moistureValue = (int)round(kfMoisture.update((float)analogRead(MOISTURE_PIN)));
-
-    readI2CDHT();
-
-    buildLiveTickerText();
+    readSensors(nowMs);
 
     if (currentLcdPage != 0) {
       updateLCDDisplay();
@@ -1008,21 +1125,13 @@ void loop() {
   // 6. RECEIVE COMMANDS FROM RASPBERRY PI OVER USB
   // ----------------------------------------------------------
 
-  if (Serial.available() > 0) {
-
-    String piCmd = Serial.readStringUntil('\n');
-    processActuatorCommand(piCmd);
-  }
+  pollSerialCommands(Serial, piCmdBuf, CMD_BUF_SIZE, piCmdIdx, piCmdOverflow);
 
   // ----------------------------------------------------------
   // 7. RECEIVE COMMANDS FROM HC-06 BLUETOOTH
   // ----------------------------------------------------------
 
-  if (btSerial.available() > 0) {
-
-    String btCmd = btSerial.readStringUntil('\n');
-    processActuatorCommand(btCmd);
-  }
+  pollSerialCommands(btSerial, btCmdBuf, CMD_BUF_SIZE, btCmdIdx, btCmdOverflow);
 
   // ----------------------------------------------------------
   // 8. SEND TELEMETRY EVERY SECOND
