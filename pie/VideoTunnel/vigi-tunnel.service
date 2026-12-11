@@ -5,12 +5,11 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=pi
-WorkingDirectory=/home/pi/VideoTunnel
-ExecStart=/home/pi/VideoTunnel/start-stream.sh
+User=mushroom
+WorkingDirectory=/home/mushroom/Projects/mush-ai-dashboard/pie/VideoTunnel
+ExecStart=/home/mushroom/Projects/mush-ai-dashboard/pie/VideoTunnel/start-stream.sh
 Restart=always
 RestartSec=10
 
 [Install]
 WantedBy=multi-user.target
-

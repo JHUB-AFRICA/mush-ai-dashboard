@@ -3,7 +3,10 @@
  * Connects via DATABASE_URL environment variable or Composer (service.load()).
  * The tables are created automatically on first use.
  */
+
 import { SQL, S3Client } from "bun";
+const STREAM_SECRET = process.env.STREAM_API_SECRET;
+
 
 let dbUrl: string | undefined;
 let port = Number(process.env.PORT) || 5000;
@@ -87,6 +90,14 @@ function ensureTable(): Promise<void> {
         END IF;
       END $$;
     `);
+	// Video stream
+        await sql.unsafe(`
+      CREATE TABLE IF NOT EXISTS "StreamLink" (
+        "id"        TEXT PRIMARY KEY,
+        "url"       TEXT NOT NULL,
+        "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`);
+
 
     // Seed initial batch B2026-01 (Nov 2) if database is currently empty
     await sql.unsafe(`
@@ -300,6 +311,7 @@ Bun.serve({
         return reply({ success: true, commands: [] });
       }
 
+
       // 7. Latest camera photos from the bucket
 if (req.method === "GET" && url.pathname === "/api/captures") {
   if (!s3) return reply({ success: false, error: "S3 not configured" }, 503);
@@ -316,6 +328,30 @@ if (req.method === "GET" && url.pathname === "/api/captures") {
     }));
   return reply({ success: true, captures });
 }
+
+            // 8. Live camera stream link (Pi pushes it, dashboard reads it)
+      if (url.pathname === "/api/stream") {
+        await ensureTable();
+
+        if (req.method === "GET") {
+          const rows = await sql`SELECT "url","updatedAt" FROM "StreamLink" WHERE "id" = 'vigi'`;
+          return reply({ success: true, stream: rows[0] ?? null });
+        }
+
+        if (req.method === "POST") {
+          if (!STREAM_SECRET || req.headers.get("authorization") !== `Bearer ${STREAM_SECRET}`) {
+            return reply({ success: false, error: "unauthorized" }, 401);
+          }
+          const b: any = await req.json();
+          if (typeof b.streamUrl !== "string" || !/^https:\/\/[a-z0-9-]+\.trycloudflare\.com\//.test(b.streamUrl)) {
+            return reply({ success: false, error: "streamUrl must be a trycloudflare https link" }, 400);
+          }
+          await sql`
+            INSERT INTO "StreamLink" ("id","url") VALUES ('vigi', ${b.streamUrl})
+            ON CONFLICT ("id") DO UPDATE SET "url" = EXCLUDED."url", "updatedAt" = now()`;
+          return reply({ success: true });
+        }
+      }
 
       return new Response("Not Found", { status: 404, headers: CORS_HEADERS });
     } catch (error) {

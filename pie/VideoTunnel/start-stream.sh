@@ -62,34 +62,37 @@ trap cleanup EXIT
 ./mediamtx mediamtx.runtime.yml &
 sleep 2
 
-# --- 4. Start Cloudflare Quick Tunnel ---
+# --- 4. Start Cloudflare Quick Tunnel (HLS port 8888) ---
 rm -f tunnel.log
-./cloudflared tunnel --url http://localhost:8889 > tunnel.log 2>&1 &
+./cloudflared tunnel --no-autoupdate --url http://localhost:8888 > tunnel.log 2>&1 &
 
 echo "Waiting for Cloudflare Quick Tunnel URL..."
-for i in {1..30}; do
-  if grep -q "trycloudflare.com" tunnel.log; then
-    break
-  fi
+TUNNEL_URL=""
+for i in {1..40}; do
+  TUNNEL_URL=$(grep -o 'https://[a-zA-Z0-9-]*\.trycloudflare\.com' tunnel.log | head -n 1 || true)
+  [[ -n "$TUNNEL_URL" ]] && break
   sleep 1
 done
-
-TUNNEL_URL=$(grep -o 'https://[a-zA-Z0-9.-]*\.trycloudflare\.com' tunnel.log | head -n 1)
 
 if [[ -z "$TUNNEL_URL" ]]; then
   echo "Failed to obtain Cloudflare URL. Check tunnel.log."
   exit 1
 fi
 
-STREAM_URL="${TUNNEL_URL}/vigi"
+STREAM_URL="${TUNNEL_URL}/vigi/"
 echo "Active Stream URL: $STREAM_URL"
 
-# --- 5. Push new Stream URL to Prisma Backend ---
-curl -sS -X POST "$BACKEND_API_URL" \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer ${BACKEND_API_SECRET}" \
-  -d "{\"streamUrl\": \"${STREAM_URL}\"}" || echo "Warning: Failed to notify backend."
+# --- 5. Push the URL to the backend (retry, since Wi-Fi may not be ready at boot) ---
+for i in {1..10}; do
+  if curl -fsS -X POST "$BACKEND_API_URL" \
+      -H "Content-Type: application/json" \
+      -H "Authorization: Bearer ${BACKEND_API_SECRET}" \
+      -d "{\"streamUrl\": \"${STREAM_URL}\"}"; then
+    echo; echo "Backend notified."
+    break
+  fi
+  echo "Backend not reachable (try $i/10), retrying in 10s..."
+  sleep 10
+done
 
-# Keep running until a process exits (systemd will auto-restart on failure)
 wait -n
-
