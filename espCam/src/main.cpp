@@ -12,9 +12,9 @@ static const char* WIFI_PASS  = "123456789";
 static const char* SERVER_IP    = "192.168.100.240";
 static const uint16_t SERVER_PORT = 8000;
 
-static const char* CAM_ID      = "cam02";
+static const char* CAM_ID      = "cam4";
 static const char* NODE_NAME   = "bridgeai";
-static const char* SOURCE_HINT = "left1pie";
+static const char* SOURCE_HINT = "left2";
 
 static const uint32_t SCHEDULE_INTERVAL_MS  = 8UL * 60UL * 60UL * 1000UL;
 static const uint64_t LIGHT_SLEEP_POLL_US   = 1500ULL * 1000ULL;
@@ -24,6 +24,7 @@ static const int      HTTP_TIMEOUT_MS       = 10000;
 static const int      WARMUP_FRAMES         = 3;
 static const uint32_t COMMAND_POLL_MS       = 1500;
 static const uint32_t STREAM_FRAME_DELAY    = 80;
+static const uint32_t FLASH_WARMUP_MS       = 120;
 
 #if defined(CAMERA_MODEL_XIAO_ESP32S3)
   #define PWDN_GPIO_NUM   -1
@@ -74,6 +75,13 @@ static volatile bool g_camInitialized = false;
 static uint64_t g_lastScheduledCaptureUs = 0;
 static bool g_hasCapturedOnce = false;
 
+static void setFlashState(bool enabled) {
+  if (FLASH_LED_GPIO >= 0) {
+    pinMode(FLASH_LED_GPIO, OUTPUT);
+    digitalWrite(FLASH_LED_GPIO, enabled ? HIGH : LOW);
+  }
+}
+
 static void fillMacString(char* out, size_t outSize) {
   uint8_t mac[6];
   WiFi.macAddress(mac);
@@ -82,6 +90,7 @@ static void fillMacString(char* out, size_t outSize) {
 }
 
 static void powerDownCameraHardware() {
+  setFlashState(false);
   if (g_camInitialized) {
     esp_camera_deinit();
     g_camInitialized = false;
@@ -180,6 +189,9 @@ static bool stepCaptureFrame(CapturePayload& out, bool keepCamOnForStream = fals
   }
   if (!camOk) return false;
 
+  setFlashState(true);
+  vTaskDelay(pdMS_TO_TICKS(FLASH_WARMUP_MS));
+
   for (int i = 0; i < WARMUP_FRAMES; i++) {
     camera_fb_t* warmFb = esp_camera_fb_get();
     if (warmFb) esp_camera_fb_return(warmFb);
@@ -187,6 +199,10 @@ static bool stepCaptureFrame(CapturePayload& out, bool keepCamOnForStream = fals
   }
 
   camera_fb_t* fb = esp_camera_fb_get();
+  if (!keepCamOnForStream) {
+    setFlashState(false);
+  }
+
   if (!fb || !fb->buf || fb->len == 0) {
     if (fb) esp_camera_fb_return(fb);
     if (!keepCamOnForStream) powerDownCameraHardware();
@@ -296,6 +312,9 @@ static void streamLiveToServer(const char* mac) {
     return;
   }
 
+  setFlashState(true);
+  vTaskDelay(pdMS_TO_TICKS(FLASH_WARMUP_MS));
+
   for (int i = 0; i < WARMUP_FRAMES; i++) {
     camera_fb_t* warmFb = esp_camera_fb_get();
     if (warmFb) esp_camera_fb_return(warmFb);
@@ -339,6 +358,7 @@ static void streamLiveToServer(const char* mac) {
     vTaskDelay(pdMS_TO_TICKS(STREAM_FRAME_DELAY));
   }
 
+  setFlashState(false);
   powerDownCameraHardware();
   Serial.println("[STREAM] Live stream ended");
 }
@@ -402,10 +422,8 @@ void setup() {
   Serial.begin(115200);
   vTaskDelay(pdMS_TO_TICKS(300));
 
-  if (FLASH_LED_GPIO >= 0) {
-    pinMode(FLASH_LED_GPIO, OUTPUT);
-    digitalWrite(FLASH_LED_GPIO, LOW);
-  }
+  setFlashState(false);
+
   if (PWDN_GPIO_NUM >= 0) {
     pinMode(PWDN_GPIO_NUM, OUTPUT);
     digitalWrite(PWDN_GPIO_NUM, HIGH);
