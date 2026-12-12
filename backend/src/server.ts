@@ -5,6 +5,7 @@
  */
 
 import { SQL, S3Client } from "bun";
+import { makeCameraRoutes } from "./cameras.ts";
 const STREAM_SECRET = process.env.STREAM_API_SECRET;
 
 
@@ -86,6 +87,8 @@ const s3 = process.env.S3_BUCKET
     })
   : null;
 
+
+const cameraRoutes = makeCameraRoutes(sql, s3, reply, STREAM_SECRET);
 
 Bun.serve({
   port,
@@ -193,23 +196,40 @@ Bun.serve({
       }
 
 
-      // 7. Latest camera photos from the bucket
-if (req.method === "GET" && url.pathname === "/api/captures") {
-  if (!s3) return reply({ success: false, error: "S3 not configured" }, 503);
-  const res: any = await s3.list({ prefix: "esp-captures/", maxKeys: 1000 });
-  const captures = (res.contents ?? [])
-    .filter((o: any) => o.key.endsWith(".jpg"))
-    .sort((a: any, b: any) => +new Date(b.lastModified) - +new Date(a.lastModified))
-    .slice(0, 12)
-    .map((o: any) => ({
-      key: o.key,
-      cam: o.key.split("/")[2] ?? "cam",
-      takenAt: new Date(o.lastModified).toISOString(),
-      url: s3.presign(o.key, { expiresIn: 3600 }),
-    }));
-  return reply({ success: true, captures });
-}
+            // 7. Camera photos, sorted by the folders the Pi puts them in
+      if (req.method === "GET" && url.pathname === "/api/captures") {
+        if (!s3) return reply({ success: false, error: "S3 not configured" }, 503);
 
+        const days = Math.min(Math.max(parseInt(url.searchParams.get("days") || "3", 10), 1), 14);
+        const limit = Math.min(Math.max(parseInt(url.searchParams.get("limit") || "24", 10), 1), 100);
+        const wantCam = url.searchParams.get("cam");
+        const wantMode = url.searchParams.get("mode"); // manual | auto | boot
+
+        // one folder per day, newest days only (Nairobi dates, YYYY-MM-DD)
+        const fmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi" });
+        const dates = Array.from({ length: days }, (_, i) => fmt.format(new Date(Date.now() - i * 86400000)));
+
+        const lists: any[] = await Promise.all(
+          dates.map((d) => s3.list({ prefix: `esp-captures/${d}/`, maxKeys: 1000 }))
+        );
+
+        const captures = lists
+          .flatMap((r) => r.contents ?? [])
+          .filter((o: any) => o.key.endsWith(".jpg"))
+          .map((o: any) => {
+            const [, date, node, cam, mode] = o.key.split("/");
+            return {
+              key: o.key, date, node, cam, mode,
+              takenAt: new Date(o.lastModified).toISOString(),
+              url: s3.presign(o.key, { expiresIn: 3600 }),
+            };
+          })
+          .filter((c: any) => (!wantCam || c.cam === wantCam) && (!wantMode || c.mode === wantMode))
+          .sort((a: any, b: any) => +new Date(b.takenAt) - +new Date(a.takenAt))
+          .slice(0, limit);
+
+        return reply({ success: true, captures });
+      }
             // 8. Live camera stream link (Pi pushes it, dashboard reads it)
       if (url.pathname === "/api/stream") {
         await ensureTable();
@@ -233,6 +253,9 @@ if (req.method === "GET" && url.pathname === "/api/captures") {
           return reply({ success: true });
         }
       }
+
+      const camRes = await cameraRoutes(req, url);
+      if (camRes) return camRes;
 
       return new Response("Not Found", { status: 404, headers: CORS_HEADERS });
     } catch (error) {
