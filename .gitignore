@@ -31,3 +31,4 @@ skills-lock.json
 
 pie/VideoTunnel/cloudflared
 pie/VideoTunnel/mediamtx
+.prisma-composer/

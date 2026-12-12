@@ -2,10 +2,7 @@ import React, { useState, useEffect } from 'react';
 import './theme.css';
 import HeroBanner from './components/HeroBanner';
 import SystemHealthStrip from './components/SystemHealthStrip';
-import GrowCycleStepper from './components/GrowCycleStepper';
 import HistoricalTrend from './components/HistoricalTrend';
-import LiveMonitoringView from './components/LiveMonitoringView';
-import BatchesView from './components/BatchesView';
 import GraphsView from './components/GraphsView';
 import SettingsView from './components/SettingsView';
 import CameraGalleryView from './components/CameraGalleryView';
@@ -29,7 +26,6 @@ export default function App() {
   const [status, setStatus] = useState(null);
   const [health, setHealth] = useState(null);
   const [history, setHistory] = useState([]);
-  const [batches, setBatches] = useState([]);
   const [selectedRange, setSelectedRange] = useState(24);
   const [loading, setLoading] = useState(true);
 
@@ -81,43 +77,8 @@ export default function App() {
     }
   };
 
-  // 3. Fetch batches
-  const fetchBatches = async () => {
-    try {
-      const res = await fetch(`${API_BASE}/api/batches`);
-      const data = await res.json();
-      if (data.success && Array.isArray(data.batches)) {
-        setBatches(data.batches);
-      }
-    } catch (err) {
-      console.warn('Could not fetch batches:', err);
-    }
-  };
 
-  // Handlers for logging yields and batches
-  const handleLogYield = async (payload) => {
-    const res = await fetch(`${API_BASE}/api/yields`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (data.success) {
-      fetchBatches();
-    }
-  };
 
-  const handleCreateBatch = async (payload) => {
-    const res = await fetch(`${API_BASE}/api/batches`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (data.success) {
-      fetchBatches();
-    }
-  };
 
   const handleSelectRange = (hours) => {
     setSelectedRange(hours);
@@ -127,7 +88,6 @@ export default function App() {
   useEffect(() => {
     fetchStatus();
     fetchHistory(24);
-    fetchBatches();
 
     // 5-second polling interval for live hardware telemetry
     const interval = setInterval(() => {
@@ -138,7 +98,6 @@ export default function App() {
     return () => clearInterval(interval);
   }, [selectedRange]);
 
-  const activeBatch = batches.length > 0 ? batches[0] : null;
 
   return (
     <div className="dashboard-container">
@@ -155,9 +114,7 @@ export default function App() {
         <nav className="nav-tabs">
           {[
             { id: 'overview', label: 'Overview' },
-            { id: 'monitoring', label: 'Live Monitoring' },
             { id: 'cameras', label: 'Cameras' },		  
-            { id: 'batches', label: 'Batches' },
             { id: 'graphs', label: 'Graphs & Export' },
             { id: 'settings', label: 'Settings' },
           ].map((tab) => (
@@ -178,24 +135,13 @@ export default function App() {
           <>
             <HeroBanner telemetry={status} health={health} farmerName="Caroline" thresholds={thresholds} />
             <SystemHealthStrip telemetry={status} health={health} />
-            <GrowCycleStepper activeBatch={activeBatch} />
             <HistoricalTrend history={history} telemetry={status} thresholds={thresholds} />
           </>
         )}
 
-        {activeTab === 'monitoring' && (
-          <LiveMonitoringView telemetry={status} health={health} thresholds={thresholds} />
-        )}
 	
 	{activeTab === 'cameras' && <CameraGalleryView apiBase={API_BASE} />}
 
-        {activeTab === 'batches' && (
-          <BatchesView
-            batches={batches}
-            onLogYield={handleLogYield}
-            onCreateBatch={handleCreateBatch}
-          />
-        )}
 
         {activeTab === 'graphs' && (
           <GraphsView

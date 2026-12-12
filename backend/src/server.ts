@@ -51,45 +51,6 @@ function ensureTable(): Promise<void> {
     await sql.unsafe(`CREATE INDEX IF NOT EXISTS "SensorLog_timestamp_idx" ON "SensorLog" ("timestamp")`);
     await sql.unsafe(`CREATE INDEX IF NOT EXISTS "SensorLog_device_ts_idx" ON "SensorLog" ("deviceId", "timestamp")`);
 
-    // 2. Cultivation Batches table
-    await sql.unsafe(`
-      CREATE TABLE IF NOT EXISTS "Batch" (
-        "id"                   TEXT PRIMARY KEY,
-        "code"                 TEXT UNIQUE NOT NULL,
-        "strain"               TEXT NOT NULL,
-        "substrateComposition" TEXT,
-        "substrateDryWeightKg" DOUBLE PRECISION NOT NULL DEFAULT 12.0,
-        "substrateMoisturePct" DOUBLE PRECISION NOT NULL DEFAULT 62.0,
-        "inoculationDate"      TIMESTAMPTZ NOT NULL DEFAULT now(),
-        "currentStage"         TEXT NOT NULL DEFAULT 'Pinning',
-        "status"               TEXT NOT NULL DEFAULT 'active',
-        "createdAt"            TIMESTAMPTZ NOT NULL DEFAULT now()
-      )`);
-
-    // 3. Harvest Yield Records table with Foreign Key to Batch
-    await sql.unsafe(`
-      CREATE TABLE IF NOT EXISTS "YieldRecord" (
-        "id"            TEXT PRIMARY KEY,
-        "batchId"       TEXT NOT NULL,
-        "flushNumber"   INT NOT NULL,
-        "harvestDate"   TIMESTAMPTZ NOT NULL DEFAULT now(),
-        "freshWeightKg" DOUBLE PRECISION NOT NULL
-      )`);
-    await sql.unsafe(`CREATE INDEX IF NOT EXISTS "YieldRecord_batch_idx" ON "YieldRecord" ("batchId")`);
-
-    // Ensure foreign key constraint exists safely
-    await sql.unsafe(`
-      DO $$
-      BEGIN
-        IF NOT EXISTS (
-          SELECT 1 FROM pg_constraint WHERE conname = 'YieldRecord_batchId_fkey'
-        ) THEN
-          ALTER TABLE "YieldRecord"
-          ADD CONSTRAINT "YieldRecord_batchId_fkey"
-          FOREIGN KEY ("batchId") REFERENCES "Batch"("id") ON DELETE CASCADE;
-        END IF;
-      END $$;
-    `);
 	// Video stream
         await sql.unsafe(`
       CREATE TABLE IF NOT EXISTS "StreamLink" (
@@ -99,22 +60,6 @@ function ensureTable(): Promise<void> {
       )`);
 
 
-    // Seed initial batch B2026-01 (Nov 2) if database is currently empty
-    await sql.unsafe(`
-      INSERT INTO "Batch" ("id", "code", "strain", "substrateComposition", "substrateDryWeightKg", "substrateMoisturePct", "inoculationDate", "currentStage", "status")
-      VALUES (
-        'b2026-01-default',
-        'B2026-01',
-        'Oyster PoHu',
-        '70% wheat straw, 30% sawdust',
-        12.0,
-        62.0,
-        '2026-11-02 08:00:00+00',
-        'Pinning',
-        'active'
-      )
-      ON CONFLICT ("code") DO NOTHING;
-    `);
   })().catch((e) => {
     ready = null; // retry on next request
     throw e;
@@ -240,70 +185,6 @@ Bun.serve({
         }
 
         return reply({ success: true, history: rows });
-      }
-
-      // 4. Batch Management
-      if (req.method === "GET" && url.pathname === "/api/batches") {
-        await ensureTable();
-        const batches = await sql`SELECT * FROM "Batch" ORDER BY "createdAt" DESC`;
-        const yields = await sql`SELECT * FROM "YieldRecord" ORDER BY "harvestDate" ASC`;
-
-        const yieldsByBatch = yields.reduce((acc: any, y: any) => {
-          (acc[y.batchId] = acc[y.batchId] || []).push(y);
-          return acc;
-        }, {});
-
-        const result = batches.map((b: any) => ({
-          ...b,
-          yields: yieldsByBatch[b.id] || [],
-        }));
-
-        return reply({ success: true, batches: result });
-      }
-
-      if (req.method === "POST" && url.pathname === "/api/batches") {
-        await ensureTable();
-        const b: any = await req.json();
-        const id = crypto.randomUUID();
-        const code = b.code || `B${new Date().getFullYear()}-${String(Math.floor(Math.random() * 90) + 10)}`;
-        const strain = b.strain || "Oyster PoHu";
-        const substrateComposition = b.substrateComposition || "70% wheat straw, 30% sawdust";
-        const substrateDryWeightKg = Number(b.substrateDryWeightKg) || 12.0;
-        const substrateMoisturePct = Number(b.substrateMoisturePct) || 62.0;
-        const currentStage = b.currentStage || "Pinning";
-
-        const rows = await sql`
-          INSERT INTO "Batch" ("id", "code", "strain", "substrateComposition", "substrateDryWeightKg", "substrateMoisturePct", "currentStage")
-          VALUES (${id}, ${code}, ${strain}, ${substrateComposition}, ${substrateDryWeightKg}, ${substrateMoisturePct}, ${currentStage})
-          RETURNING *`;
-
-        return reply({ success: true, batch: rows[0] }, 201);
-      }
-
-      // 5. Harvest Yield Logging
-      if (req.method === "POST" && url.pathname === "/api/yields") {
-        await ensureTable();
-        const y: any = await req.json();
-        if (!y.batchId || !isNum(Number(y.freshWeightKg))) {
-          return reply({ success: false, error: "batchId and freshWeightKg required" }, 400);
-        }
-
-        // Verify the batch exists before inserting yield record
-        const checkBatch = await sql`SELECT id FROM "Batch" WHERE id = ${y.batchId} LIMIT 1`;
-        if (checkBatch.length === 0) {
-          return reply({ success: false, error: `Referenced batchId '${y.batchId}' does not exist` }, 404);
-        }
-
-        const id = crypto.randomUUID();
-        const flushNumber = Number(y.flushNumber) || 1;
-        const freshWeightKg = Number(y.freshWeightKg);
-
-        const rows = await sql`
-          INSERT INTO "YieldRecord" ("id", "batchId", "flushNumber", "freshWeightKg")
-          VALUES (${id}, ${y.batchId}, ${flushNumber}, ${freshWeightKg})
-          RETURNING *`;
-
-        return reply({ success: true, yield: rows[0] }, 201);
       }
 
       // 6. Optional command queue polling for edge node relays

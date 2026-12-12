@@ -2,7 +2,7 @@ version: '3.8'
 
 services:
   backend:
-    image: jhubafrica/sm-dashboard-backend:latest
+    image: docker.io/jhubafrica/sm-dashboard-backend:latest
     build:
       context: .
       dockerfile: backend/Dockerfile
@@ -17,7 +17,7 @@ services:
       - .env
 
   frontend:
-    image: jhubafrica/sm-dashboard-frontend:latest
+    image: docker.io/jhubafrica/sm-dashboard-frontend:latest
     build:
       context: .
       dockerfile: frontend/Dockerfile
