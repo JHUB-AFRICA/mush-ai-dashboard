@@ -6,6 +6,7 @@
 
 import { SQL, S3Client } from "bun";
 import { makeCameraRoutes } from "./cameras.ts";
+import { makeTelemetryRoutes } from "./telemetry.ts";
 const STREAM_SECRET = process.env.STREAM_API_SECRET;
 
 
@@ -89,6 +90,7 @@ const s3 = process.env.S3_BUCKET
 
 
 const cameraRoutes = makeCameraRoutes(sql, s3, reply, STREAM_SECRET);
+const telemetryRoutes = makeTelemetryRoutes(sql, reply, ensureTable, STREAM_SECRET);
 
 Bun.serve({
   port,
@@ -101,94 +103,8 @@ Bun.serve({
     if (url.pathname === "/health") return reply({ ok: true });
 
     try {
-      // 1. Telemetry ingestion from Raspberry Pi
-      if (req.method === "POST" && url.pathname === "/api/telemetry") {
-        const b: any = await req.json();
-        if (![b.co2, b.temperature, b.humidity, b.moisture, b.light].every(isNum)) {
-          return reply({ success: false, error: "co2, temperature, humidity, moisture and light must be numbers" }, 400);
-        }
-        await ensureTable();
-
-        // Sensor scaling / normalization:
-        // If raw ADC (0-1023) is sent for moisture (e.g. 972), scale it to a percentage (0-100%)
-        let moisture = Number(b.moisture);
-        if (moisture > 100) {
-          moisture = Math.min(100, Math.max(0, Math.round((moisture / 1023) * 100 * 10) / 10));
-        }
-
-        const rows = await sql`
-          INSERT INTO "SensorLog" ("id","deviceId","co2","temperature","humidity","moisture","light")
-          VALUES (${crypto.randomUUID()}, ${b.deviceId ?? "pie-node-01"}, ${b.co2}, ${b.temperature}, ${b.humidity}, ${moisture}, ${b.light})
-          RETURNING *`;
-        return reply({ success: true, data: rows[0] }, 201);
-      }
-
-      // 2. Latest telemetry reading + real hardware heartbeat
-      if (req.method === "GET" && url.pathname === "/api/status") {
-        await ensureTable();
-        const rows = await sql`SELECT * FROM "SensorLog" ORDER BY "timestamp" DESC LIMIT 1`;
-        let latest: any = rows[0] ?? null;
-
-        // If latest reading was a sensor dropout (temp = 0 and humidity = 0), fetch the most recent valid climate reading
-        if (latest && latest.temperature === 0 && latest.humidity === 0) {
-          const valid = await sql`
-            SELECT * FROM "SensorLog"
-            WHERE "temperature" > 0 AND "humidity" > 0
-            ORDER BY "timestamp" DESC LIMIT 1`;
-          if (valid.length > 0) {
-            latest = {
-              ...valid[0],
-              timestamp: latest.timestamp, // maintain heartbeat freshness
-              dropoutFiltered: true,
-            };
-          }
-        }
-
-        const now = Date.now();
-        const ageSeconds = latest ? Math.floor((now - new Date(latest.timestamp).getTime()) / 1000) : null;
-        // The edge node pushes every 5s; consider it live if received within 30s
-        const isLive = ageSeconds !== null && ageSeconds < 30;
-
-        return reply({
-          success: true,
-          telemetry: latest,
-          health: {
-            isLive,
-            ageSeconds,
-            rpiStatus: isLive ? "connected" : "offline",
-            arduinoStatus: isLive ? "streaming" : "offline",
-          },
-        });
-      }
-
-      // 3. Historical telemetry for charts & CSV export
-      if (req.method === "GET" && url.pathname === "/api/telemetry/history") {
-        await ensureTable();
-        const limitParam = parseInt(url.searchParams.get("limit") || "300", 10);
-        const limit = Math.min(Math.max(limitParam, 1), 1000);
-        const hoursParam = parseFloat(url.searchParams.get("hours") || "24");
-
-        // Exclude 0/0 dropout anomalies from historical trend line charts
-        let rows = await sql`
-          SELECT * FROM "SensorLog"
-          WHERE "timestamp" >= now() - (${hoursParam} || ' hours')::INTERVAL
-            AND NOT ("temperature" = 0 AND "humidity" = 0)
-          ORDER BY "timestamp" ASC
-          LIMIT ${limit}
-        `;
-
-        if (rows.length === 0) {
-          const fallback = await sql`
-            SELECT * FROM "SensorLog"
-            WHERE NOT ("temperature" = 0 AND "humidity" = 0)
-            ORDER BY "timestamp" DESC
-            LIMIT ${limit}
-          `;
-          rows = fallback.reverse();
-        }
-
-        return reply({ success: true, history: rows });
-      }
+      const telRes = await telemetryRoutes(req, url);
+      if (telRes) return telRes;
 
       // 6. Optional command queue polling for edge node relays
       if (req.method === "GET" && url.pathname.startsWith("/api/commands/")) {

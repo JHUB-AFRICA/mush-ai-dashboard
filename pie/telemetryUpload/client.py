@@ -2,7 +2,10 @@ import json
 import os
 import time
 import queue
+import sqlite3
 import threading
+import uuid
+from datetime import datetime, timedelta, timezone
 import serial
 import requests
 
@@ -20,6 +23,11 @@ DEFAULTS = {
     "send_relay_state": False,          # True = include "relays" in the cloud payload
     "command_poll_enabled": False,      # True = poll backend for relay commands
     "command_poll_seconds": 3,
+    "local_db": "telemetry.db",      # SQLite file, stored next to client.py
+    "retain_days": 30,               # uploaded readings older than this are deleted locally
+    "backfill_batch": 200,           # readings per catch-up upload
+    "backfill_seconds": 30,          # how often to look for readings that never reached the cloud
+    "stream_api_secret": "",         # or env STREAM_API_SECRET (needed for catch-up uploads)
     # Linear calibration per key: value = raw * gain + offset
     # Defaults pass the raw 0-1023 ADC value through. Tune these for your sensors.
     "calibration": {
@@ -213,31 +221,117 @@ def serial_producer():
             time.sleep(1)
 
 
-# Sends the readings to the backend
+# ------------------------------------------------------------
+# Local store-and-forward (SQLite). Every reading is saved on the Pi first.
+# Live path: POST it right away. If that fails the reading stays "unsent" and is
+# uploaded later, in batches, with its ORIGINAL timestamp.
+# ------------------------------------------------------------
+FIELDS = ("co2", "temperature", "humidity", "moisture", "light")
+_db_file = config["local_db"]
+DB_PATH = _db_file if os.path.isabs(_db_file) else os.path.join(os.path.dirname(os.path.abspath(__file__)), _db_file)
+db_lock = threading.Lock()
+db = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=10)
+db.execute("PRAGMA journal_mode=WAL")
+db.execute("PRAGMA synchronous=NORMAL")
+db.execute("""CREATE TABLE IF NOT EXISTS readings (
+    id TEXT PRIMARY KEY, ts TEXT NOT NULL, device TEXT NOT NULL,
+    co2 REAL, temperature REAL, humidity REAL, moisture REAL, light REAL,
+    sent INTEGER NOT NULL DEFAULT 0)""")
+db.execute("CREATE INDEX IF NOT EXISTS readings_unsent ON readings (sent, ts)")
+db.commit()
+print(f"[LOCAL DB] {DB_PATH}")
+
+
+def store_reading(reading):
+    rid = str(uuid.uuid4())
+    ts = datetime.now(timezone.utc).isoformat()
+    with db_lock:
+        db.execute(
+            "INSERT INTO readings (id, ts, device, co2, temperature, humidity, moisture, light) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (rid, ts, config["device_id"], *(reading[k] for k in FIELDS)))
+        db.commit()
+    return rid
+
+
+def mark_sent(ids):
+    with db_lock:
+        db.executemany("UPDATE readings SET sent = 1 WHERE id = ?", [(i,) for i in ids])
+        db.commit()
+
+
+def backfill(secret):
+    """Upload readings that never reached the cloud, oldest first, in batches."""
+    url = f"{config['backend_url']}/api/telemetry/batch"
+    while True:
+        with db_lock:
+            rows = db.execute(
+                "SELECT id, ts, device, co2, temperature, humidity, moisture, light "
+                "FROM readings WHERE sent = 0 ORDER BY ts LIMIT ?", (config["backfill_batch"],)).fetchall()
+        if not rows:
+            return
+        payload = {"readings": [
+            {"id": r[0], "timestamp": r[1], "deviceId": r[2], "co2": r[3], "temperature": r[4],
+             "humidity": r[5], "moisture": r[6], "light": r[7]} for r in rows]}
+        try:
+            res = requests.post(url, json=payload, headers={"Authorization": f"Bearer {secret}"}, timeout=15)
+        except Exception as e:
+            print(f"[BACKFILL] network error: {e}")
+            return
+        if res.status_code != 200:
+            print(f"[BACKFILL] backend answered {res.status_code}; will retry later")
+            return
+        mark_sent([r[0] for r in rows])
+        print(f"[BACKFILL] uploaded {len(rows)} stored readings")
+
+
+def prune_old():
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=config["retain_days"])).isoformat()
+    with db_lock:
+        db.execute("DELETE FROM readings WHERE sent = 1 AND ts < ?", (cutoff,))
+        db.commit()
+
+
+# Saves each reading locally, sends it to the backend, and catches up on anything missed
 def cloud_consumer():
     url_telemetry = f"{config['backend_url']}/api/telemetry"
+    secret = os.environ.get("STREAM_API_SECRET") or config.get("stream_api_secret", "")
+    if not secret:
+        print("[BACKFILL] No STREAM_API_SECRET set: offline readings stay on the Pi until you add it.")
+    last_backfill = last_prune = 0.0
 
     while True:
         if not data_queue.empty():
             reading = data_queue.get()
-            while not data_queue.empty():       # only send the newest reading
+            while not data_queue.empty():       # only handle the newest reading
                 reading = data_queue.get()
 
-            if reading:                          # never post an empty payload
-                payload = {"deviceId": config["device_id"], **reading}
+            if reading and all(k in reading for k in FIELDS):
+                rid = store_reading(reading)
+                payload = {"id": rid, "deviceId": config["device_id"], **reading}
                 if config["send_relay_state"] and relay_state is not None:
                     payload["relays"] = relay_state
                 if simulating:
                     payload["simulated"] = True
-
                 try:
                     res = requests.post(url_telemetry, json=payload, timeout=5)
                     if res.status_code in (200, 201):
-                        print("[CONSUMER] Successfully pushed telemetry to cloud.")
+                        mark_sent([rid])
+                        print("[CONSUMER] Pushed telemetry to cloud.")
                     else:
-                        print(f"[CONSUMER] Failed to push telemetry: {res.status_code}")
+                        print(f"[CONSUMER] Cloud answered {res.status_code}; reading kept locally.")
                 except Exception as e:
-                    print(f"[CONSUMER NETWORK ERROR (POST)]: {e}")
+                    print(f"[CONSUMER] Offline ({e}); reading kept locally.")
+            elif reading:
+                print(f"[CONSUMER] Incomplete reading skipped (has {sorted(reading)})")
+
+        now = time.time()
+        if secret and now - last_backfill >= config["backfill_seconds"]:
+            last_backfill = now
+            backfill(secret)
+        if now - last_prune >= 3600:
+            last_prune = now
+            prune_old()
 
         time.sleep(config["poll_interval_seconds"])
 

@@ -1,30 +1,38 @@
-/** Camera routes: folders per camera, photos, orders from the dashboard, sync with the Pi. */
+/** Camera routes. Heartbeats and orders live in MEMORY (they expire in seconds anyway),
+ *  so camera traffic costs zero database operations. Only the rarely-changing live link
+ *  touches the database, and it is cached. Photos and videos come from S3, not the database. */
 const PREFIX = "esp-captures";
 const ACTIONS = ["snap", "stream", "stop", "record"];
+const ORDER_TTL_MS = 120_000;
+const CAM_RE = /^[\w:-]{1,64}$/;
+
+type Status = { mode: string; ageSec: number | null; seen: number };
+type Order = { cam: string; action: string; at: number };
 
 export function makeCameraRoutes(sql: any, s3: any, reply: (d: unknown, s?: number) => Response, secret?: string) {
-  let ready: Promise<void> | null = null;
-  const ensure = () => {
-    ready ??= (async () => {
-      await sql.unsafe(`CREATE TABLE IF NOT EXISTS "CameraOrder" (
-        "id" TEXT PRIMARY KEY, "cam" TEXT NOT NULL, "action" TEXT NOT NULL,
-        "createdAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "claimedAt" TIMESTAMPTZ)`);
-      await sql.unsafe(`CREATE TABLE IF NOT EXISTS "CameraStatus" (
-        "cam" TEXT PRIMARY KEY, "mode" TEXT NOT NULL DEFAULT 'idle',
-        "ageSec" DOUBLE PRECISION, "lastSeen" TIMESTAMPTZ NOT NULL DEFAULT now())`);
+  const status = new Map<string, Status>();   // cam -> last report from the Pi
+  let orders: Order[] = [];                   // buttons pressed on the dashboard, not yet collected
+
+  let linkReady: Promise<void> | null = null;
+  const ensureLinkTable = () => {
+    linkReady ??= (async () => {
       await sql.unsafe(`CREATE TABLE IF NOT EXISTS "StreamLink" (
         "id" TEXT PRIMARY KEY, "url" TEXT NOT NULL, "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT now())`);
-    })().catch((e) => { ready = null; throw e; });
-    return ready;
+    })().catch((e) => { linkReady = null; throw e; });
+    return linkReady;
   };
+  let liveCache: { at: number; base: string | null } | null = null;
 
   const dayFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi" });
   const lastDays = (n: number) => Array.from({ length: n }, (_, i) => dayFmt.format(new Date(Date.now() - i * 86400000)));
 
+  const photoCache = new Map<number, { at: number; photos: any[] }>();
   async function listPhotos(days: number) {
+    const hit = photoCache.get(days);
+    if (hit && Date.now() - hit.at < 8000) return hit.photos;
     if (!s3) return [];
     const lists: any[] = await Promise.all(lastDays(days).map((d) => s3.list({ prefix: `${PREFIX}/${d}/`, maxKeys: 1000 })));
-    return lists.flatMap((r) => r.contents ?? [])
+    const photos = lists.flatMap((r) => r.contents ?? [])
       .filter((o: any) => o.key.endsWith(".jpg") || o.key.endsWith(".mp4"))
       .map((o: any) => {
         const [, date, node, cam, mode] = o.key.split("/");
@@ -33,21 +41,17 @@ export function makeCameraRoutes(sql: any, s3: any, reply: (d: unknown, s?: numb
         const takenAt = (isNaN(t.getTime()) ? new Date(o.lastModified) : t).toISOString();
         return { key: o.key, date, node, cam, mode, kind: o.key.endsWith(".mp4") ? "video" : "photo", takenAt };
       });
-  }
-
-  let cache: { at: number; photos: any[] } | null = null;   // 20 s memo for the folder list
-  async function recentPhotos() {
-    if (!cache || Date.now() - cache.at > 20000) cache = { at: Date.now(), photos: await listPhotos(7) };
-    return cache.photos;
+    photoCache.set(days, { at: Date.now(), photos });
+    return photos;
   }
 
   const withUrl = (p: any) => ({ ...p, url: s3.presign(p.key, { expiresIn: 3600 }) });
 
-  function statusOf(row: any) {
-    if (!row) return { online: false, mode: "offline", camAge: null };
-    const since = (Date.now() - new Date(row.lastSeen).getTime()) / 1000;
-    const online = since < 15 && row.ageSec != null && row.ageSec + since < 20;
-    return { online, mode: online ? row.mode : "offline", camAge: row.ageSec };
+  function statusOf(st?: Status) {
+    if (!st) return { online: false, mode: "offline", camAge: null };
+    const since = (Date.now() - st.seen) / 1000;
+    const online = since < 15 && st.ageSec != null && st.ageSec + since < 20;
+    return { online, mode: online ? st.mode : "offline", camAge: st.ageSec };
   }
 
   const authed = (req: Request) => !!secret && req.headers.get("authorization") === `Bearer ${secret}`;
@@ -55,40 +59,38 @@ export function makeCameraRoutes(sql: any, s3: any, reply: (d: unknown, s?: numb
   return async function handle(req: Request, url: URL): Promise<Response | null> {
     const p = url.pathname;
     if (!p.startsWith("/api/cameras") && !p.startsWith("/api/pi/")) return null;
-    await ensure();
 
-    // Pi -> backend: "these cameras are alive; any orders?"
+    // Pi -> backend: "these cameras are alive; any orders?"   (memory only)
     if (req.method === "POST" && p === "/api/pi/sync") {
       if (!authed(req)) return reply({ success: false, error: "unauthorized" }, 401);
       const b: any = await req.json();
+      const now = Date.now();
       for (const c of Array.isArray(b.cams) ? b.cams : []) {
-        if (typeof c.cam !== "string") continue;
-        await sql`INSERT INTO "CameraStatus" ("cam","mode","ageSec","lastSeen")
-          VALUES (${c.cam}, ${String(c.mode ?? "idle")}, ${typeof c.age === "number" ? c.age : null}, now())
-          ON CONFLICT ("cam") DO UPDATE SET "mode"=EXCLUDED."mode","ageSec"=EXCLUDED."ageSec","lastSeen"=now()`;
+        if (typeof c.cam !== "string" || !CAM_RE.test(c.cam)) continue;
+        status.set(c.cam, { mode: String(c.mode ?? "idle"), ageSec: typeof c.age === "number" ? c.age : null, seen: now });
       }
-      const orders = await sql`UPDATE "CameraOrder" SET "claimedAt" = now()
-        WHERE "claimedAt" IS NULL AND "createdAt" > now() - interval '2 minutes'
-        RETURNING "cam","action","createdAt"`;
-      orders.sort((a: any, b: any) => +new Date(a.createdAt) - +new Date(b.createdAt));
-      if (Math.random() < 0.01) await sql`DELETE FROM "CameraOrder" WHERE "createdAt" < now() - interval '1 day'`;
-      return reply({ success: true, orders: orders.map((o: any) => ({ cam: o.cam, action: o.action })) });
+      const out = orders.filter((o) => now - o.at < ORDER_TTL_MS).sort((a, b) => a.at - b.at)
+        .map((o) => ({ cam: o.cam, action: o.action }));
+      orders = [];   // everything fresh is handed over exactly once
+      return reply({ success: true, orders: out });
     }
 
-    // Pi -> backend: public address of the Pi's live picture (from cloudflared)
+    // Pi -> backend: public address of the Pi's live picture (rare; saved to the database and cached)
     if (req.method === "POST" && p === "/api/pi/live-link") {
       if (!authed(req)) return reply({ success: false, error: "unauthorized" }, 401);
       const b: any = await req.json();
       if (typeof b.streamUrl !== "string" || !/^https:\/\/[a-z0-9-]+\.trycloudflare\.com\/?$/.test(b.streamUrl))
         return reply({ success: false, error: "streamUrl must be a trycloudflare https link" }, 400);
+      await ensureLinkTable();
       await sql`INSERT INTO "StreamLink" ("id","url") VALUES ('esp-live', ${b.streamUrl})
         ON CONFLICT ("id") DO UPDATE SET "url"=EXCLUDED."url","updatedAt"=now()`;
+      liveCache = { at: Date.now(), base: b.streamUrl.replace(/\/+$/, "") };
       return reply({ success: true });
     }
 
     // Dashboard: list of camera folders
     if (req.method === "GET" && p === "/api/cameras") {
-      const photos = await recentPhotos();
+      const photos = await listPhotos(7);
       const byCam = new Map<string, any>();
       for (const ph of photos.filter((x: any) => x.kind === "photo")) {
         const c = byCam.get(ph.cam) ?? { cam: ph.cam, node: ph.node, count: 0, latest: null };
@@ -96,11 +98,9 @@ export function makeCameraRoutes(sql: any, s3: any, reply: (d: unknown, s?: numb
         if (!c.latest || ph.takenAt > c.latest.takenAt) c.latest = ph;
         byCam.set(ph.cam, c);
       }
-      const rows = await sql`SELECT * FROM "CameraStatus"`;
-      const statusByCam = new Map<string, any>(rows.map((r: any) => [r.cam, r]));
-      for (const r of rows) if (!byCam.has(r.cam)) byCam.set(r.cam, { cam: r.cam, node: null, count: 0, latest: null });
+      for (const cam of status.keys()) if (!byCam.has(cam)) byCam.set(cam, { cam, node: null, count: 0, latest: null });
       const cameras = [...byCam.values()]
-        .map((c) => ({ ...c, ...statusOf(statusByCam.get(c.cam)), latest: c.latest && withUrl(c.latest) }))
+        .map((c) => ({ ...c, ...statusOf(status.get(c.cam)), latest: c.latest && withUrl(c.latest) }))
         .sort((a, b) => a.cam.localeCompare(b.cam));
       return reply({ success: true, cameras });
     }
@@ -111,19 +111,18 @@ export function makeCameraRoutes(sql: any, s3: any, reply: (d: unknown, s?: numb
 
     if (req.method === "POST" && what === "command") {
       const b: any = await req.json();
-      if (!ACTIONS.includes(b.action)) return reply({ success: false, error: "action must be snap|stream|stop" }, 400);
-      const dup = await sql`SELECT 1 FROM "CameraOrder" WHERE "cam"=${cam} AND "action"=${b.action}
-        AND "claimedAt" IS NULL AND "createdAt" > now() - interval '5 seconds' LIMIT 1`;
-      if (dup.length === 0)
-        await sql`INSERT INTO "CameraOrder" ("id","cam","action") VALUES (${crypto.randomUUID()}, ${cam}, ${b.action})`;
+      if (!ACTIONS.includes(b.action)) return reply({ success: false, error: "action must be snap|stream|stop|record" }, 400);
+      const now = Date.now();
+      orders = orders.filter((o) => now - o.at < ORDER_TTL_MS);
+      const dup = orders.some((o) => o.cam === cam && o.action === b.action && now - o.at < 5000);
+      if (!dup && orders.length < 50) orders.push({ cam, action: b.action, at: now });
       return reply({ success: true }, 201);
     }
 
     if (req.method === "GET" && what === "state") {
-      const rows = await sql`SELECT * FROM "CameraStatus" WHERE "cam"=${cam}`;
-      const pend = await sql`SELECT count(*)::int AS n FROM "CameraOrder" WHERE "cam"=${cam}
-        AND "claimedAt" IS NULL AND "createdAt" > now() - interval '2 minutes'`;
-      return reply({ success: true, cam, ...statusOf(rows[0]), pending: Number(pend[0]?.n ?? 0) });
+      const now = Date.now();
+      const pending = orders.filter((o) => o.cam === cam && now - o.at < ORDER_TTL_MS).length;
+      return reply({ success: true, cam, ...statusOf(status.get(cam)), pending });
     }
 
     if (req.method === "GET" && what === "photos") {
@@ -151,9 +150,12 @@ export function makeCameraRoutes(sql: any, s3: any, reply: (d: unknown, s?: numb
     }
 
     if (req.method === "GET" && what === "live") {
-      const rows = await sql`SELECT "url" FROM "StreamLink" WHERE "id"='esp-live'`;
-      const base = rows[0]?.url?.replace(/\/+$/, "");
-      return reply({ success: true, url: base ? `${base}/live.mjpg?cam=${cam}` : null });
+      if (!liveCache || Date.now() - liveCache.at > 60000) {
+        await ensureLinkTable();
+        const rows = await sql`SELECT "url" FROM "StreamLink" WHERE "id"='esp-live'`;
+        liveCache = { at: Date.now(), base: rows[0]?.url?.replace(/\/+$/, "") ?? null };
+      }
+      return reply({ success: true, url: liveCache.base ? `${liveCache.base}/live.mjpg?cam=${cam}` : null });
     }
 
     return null;
