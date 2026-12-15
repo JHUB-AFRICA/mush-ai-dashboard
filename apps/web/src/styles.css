@@ -1,0 +1,239 @@
+/* Global styles + JHUB Africa design tokens */
+:root {
+  /* JHUB Africa brand (from logo) */
+  --jhub-navy: #262571;
+  --jhub-navy-deep: #1b1a52;
+  --jhub-blue: #2a4695;
+  --jhub-red: #e6292a;
+  --jhub-green: #3ea945;
+
+  /* Functional palette */
+  --bg: #f5f7fb;
+  --surface: #ffffff;
+  --surface-muted: #f7f8fc;
+  --line: #e6e8f2;
+  --text: #1f2440;
+  --text-muted: #6b728a;
+  --success: #3ea945;
+  --warning: #e6a23c;
+  --danger: #e6292a;
+
+  /* NG-ZORRO variable theme mapping */
+  --ant-primary-color: #262571;
+  --ant-primary-color-hover: #3a3891;
+  --ant-primary-color-active: #1b1a52;
+  --ant-primary-color-outline: rgba(38, 37, 113, 0.15);
+  --ant-primary-1: #f0f0fa;
+  --ant-primary-2: #d9d9ef;
+  --ant-primary-3: #b5b4dd;
+  --ant-primary-4: #7e7cc4;
+  --ant-primary-5: #4e4ca8;
+  --ant-primary-6: #262571;
+  --ant-primary-7: #1b1a52;
+  --ant-success-color: #3ea945;
+  --ant-success-color-hover: #62bd67;
+  --ant-success-color-active: #2d8a35;
+  --ant-success-color-outline: rgba(62, 169, 69, 0.15);
+  --ant-success-color-deprecated-bg: #f2fbf3;
+  --ant-success-color-deprecated-border: #bfe6c2;
+  --ant-warning-color: #e6a23c;
+  --ant-warning-color-hover: #ebb563;
+  --ant-warning-color-active: #cf8a1f;
+  --ant-warning-color-outline: rgba(230, 162, 60, 0.15);
+  --ant-warning-color-deprecated-bg: #fffaf0;
+  --ant-warning-color-deprecated-border: #f7ddb0;
+  --ant-error-color: #e6292a;
+  --ant-error-color-hover: #ee5a5b;
+  --ant-error-color-active: #c91f22;
+  --ant-error-color-outline: rgba(230, 41, 42, 0.12);
+  --ant-error-color-deprecated-bg: #fff2f2;
+  --ant-error-color-deprecated-border: #ffcfcf;
+  --ant-info-color: #2a4695;
+  --ant-info-color-deprecated-bg: #f0f4fb;
+  --ant-info-color-deprecated-border: #c5d3ec;
+  --ant-border-radius-base: 8px;
+  --ant-font-size-base: 14px;
+  --ant-text-color: #1f2440;
+  --ant-text-color-secondary: #6b728a;
+  --ant-heading-color: #1f2440;
+  --ant-border-color-base: #d9dce8;
+  --ant-border-color-split: #e6e8f2;
+  --ant-background-color-light: #f7f8fc;
+  --ant-background-color-base: #f5f7fb;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  overflow-x: clip;
+  background: var(--bg);
+  color: var(--text);
+  font-family:
+    'DM Sans',
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Roboto,
+    'Helvetica Neue',
+    Arial,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* Utility */
+.page-header {
+  margin-bottom: 20px;
+}
+.page-header h2 {
+  margin: 0;
+  font-size: clamp(20px, 2.6vw, 24px);
+  font-weight: 700;
+  color: var(--jhub-navy);
+  letter-spacing: -0.01em;
+}
+.page-header p {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
+/* Ant card refinement */
+.ant-card {
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 2px rgba(31, 36, 64, 0.03);
+}
+.ant-card-head {
+  border-bottom: 1px solid var(--line);
+  min-height: 48px;
+}
+.ant-card-head-title {
+  font-weight: 600;
+  color: var(--jhub-navy);
+}
+
+/* Stat value font */
+.mono {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Responsive table wrapper */
+.table-responsive {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Tag tweaks */
+.ant-tag {
+  border-radius: 6px;
+}
+
+/* Layout helpers */
+.stat-value {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 28px;
+  font-weight: 600;
+  color: var(--jhub-navy);
+  line-height: 1.2;
+}
+.stat-value .unit {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-left: 4px;
+}
+.stat-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.stat-meta {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* ---------- Responsive tuning (mobile <768, tablet 768-1023, desktop >=1024) ---------- */
+@media (max-width: 1023px) {
+  .ant-card-body {
+    padding: 18px;
+  }
+}
+
+@media (max-width: 767px) {
+  .page-header {
+    margin-bottom: 14px;
+  }
+  .page-header p {
+    font-size: 13px;
+  }
+  .ant-card-body {
+    padding: 16px;
+  }
+  .ant-card-head {
+    padding: 0 16px;
+    min-height: 44px;
+  }
+  /* Prevent iOS Safari auto-zoom on focus (inputs must be >=16px) */
+  .ant-input,
+  .ant-input-number-input,
+  textarea.ant-input {
+    font-size: 16px;
+  }
+  .ant-table {
+    font-size: 13px;
+  }
+}
+
+/* Comfortable touch targets on touch devices */
+@media (pointer: coarse) {
+  .ant-btn {
+    min-height: 40px;
+  }
+  .ant-input,
+  .ant-input-number {
+    min-height: 40px;
+  }
+  .ant-select-single .ant-select-selector {
+    height: 40px;
+    align-items: center;
+  }
+  .ant-radio-button-wrapper {
+    min-height: 40px;
+    line-height: 38px;
+  }
+}
+
+/* scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: #d2d6e4;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}

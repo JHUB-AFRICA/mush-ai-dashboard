@@ -1,0 +1,29 @@
+version: '3.8'
+
+services:
+  backend:
+    image: jhubafrica/sm-dashboard-backend:latest
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: mushai-backend
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    environment:
+      PORT: 5000
+      DATABASE_URL: ${DATABASE_URL}
+    env_file:
+      - .env
+
+  frontend:
+    image: jhubafrica/sm-dashboard-frontend:latest
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    container_name: mushai-frontend
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend

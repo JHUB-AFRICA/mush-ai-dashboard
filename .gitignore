@@ -3,7 +3,6 @@ node_modules/
 dist/
 build/
 .DS_Store
-package-lock.json
 
 # Environment Variables & Secrets
 .env
@@ -16,3 +15,20 @@ __pycache__/
 *.pyo
 venv/
 env/
+.venv/
+.pio/
+
+# Prisma Compute local state (generated after project link)
+.prisma/local.json
+.prisma-composer/
+.alchemy/
+
+# Agent skills directories
+.claude/
+.cursor/
+.devin/
+.agents/
+skills-lock.json
+
+# Angular build cache
+.angular/
