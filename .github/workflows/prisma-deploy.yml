@@ -39,8 +39,8 @@ jobs:
       - name: Install dependencies
         run: |
           npm ci
-          cd backend && npm ci && cd ..
-          cd frontend && npm ci && cd ..
+          cd apps/api && npm ci && cd ..
+          cd apps/web && npm ci && cd ..
 
       - name: Deploy to Prisma Compute
         id: deploy

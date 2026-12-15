@@ -1,6 +1,6 @@
 # 🍄 Mush-AI Farm Ecosystem
 
-An end-to-end intelligent environmental monitoring and control ecosystem for indoor mushroom farming. The platform seamlessly integrates physical farm hardware (Arduino sensors & actuators, Raspberry Pi edge nodes) with a scalable cloud & container architecture powered by **Bun**, **PostgreSQL**, **Docker**, and a real-time **React web dashboard**.
+An end-to-end intelligent environmental monitoring and control ecosystem for indoor mushroom farming. The platform seamlessly integrates physical farm hardware (Arduino sensors & actuators, Raspberry Pi edge nodes) with a scalable cloud & container architecture powered by **Bun**, **PostgreSQL**, **Docker**, and a real-time web dashboard (Angular + NG-ZORRO).
 
 ---
 
@@ -25,7 +25,7 @@ An end-to-end intelligent environmental monitoring and control ecosystem for ind
       |                                                             |
       |  +--------------------+             +--------------------+  |
       |  |   Backend (API)    |             |  Frontend (Web UI) |  |
-      |  |  Bun.serve + REST  |<---/api/----+  Nginx + React SPA |  |
+      |  |  Bun.serve + REST  |<---/api/----+   Nginx + SPA      |  |
       |  |     Port: 5000     |             |      Port: 80      |  |
       |  +---------+----------+             +---------+----------+  |
       |            |                                  |             |
@@ -46,7 +46,7 @@ Production container images are hosted on Docker Hub under the `jhubafrica` orga
 | Component | Docker Hub Repository | Description |
 |---|---|---|
 | **Backend API** | [`jhubafrica/sm-dashboard-backend`](https://hub.docker.com/r/jhubafrica/sm-dashboard-backend) | High-performance Bun REST service (`port 5000`) |
-| **Frontend UI** | [`jhubafrica/sm-dashboard-frontend`](https://hub.docker.com/r/jhubafrica/sm-dashboard-frontend) | React 18 SPA served via Nginx reverse proxy (`port 80`) |
+| **Frontend UI** | [`jhubafrica/sm-dashboard-frontend`](https://hub.docker.com/r/jhubafrica/sm-dashboard-frontend) | Static SPA served via Nginx reverse proxy (`port 80`) |
 
 ### Run with Docker Compose
 
@@ -81,10 +81,11 @@ docker push jhubafrica/sm-dashboard-frontend:latest
 
 | Folder | Role & Tech Stack | Documentation |
 |---|---|---|
-| **[`/arduino`](./arduino)** | Embedded C++ firmware on PlatformIO. Reads sensors, triggers relays, communicates over serial. | [Arduino Guide](./arduino/README.md) |
-| **[`/pie`](./pie)** | Python edge daemon on Raspberry Pi. Ingests serial data, applies moving-average smoothing, syncs to cloud. Supports simulation mode. | [PIE Edge Guide](./pie/README.md) |
-| **[`/backend`](./backend)** | High-throughput Bun HTTP microservice with direct SQL client and PostgreSQL storage. | [Backend Guide](./backend/README.md) |
-| **[`/frontend`](./frontend)** | React 18 + Vite monitoring interface with dynamic 80/20 threshold calibration, Recharts, and CSV export. | [Frontend Guide](./frontend/README.md) |
+| **[`/firmware/arduino-controller`](./firmware/arduino-controller)** | Embedded C++ firmware on PlatformIO. Reads sensors, triggers relays, communicates over serial. | [Arduino Guide](./firmware/arduino-controller/README.md) |
+| **[`/firmware/esp32-camera`](./firmware/esp32-camera)** | ESP32-CAM / XIAO ESP32-S3 deep-sleep timelapse camera; uploads JPEGs to the edge image bridge. | [Camera Guide](./firmware/esp32-camera/README.md) |
+| **[`/edge`](./edge)** | Python services on the Raspberry Pi: telemetry ingest/smoothing, S3 image bridge, and RTSP→WebRTC video tunnel. | [Edge Guide](./edge/README.md) |
+| **[`/apps/api`](./apps/api)** | High-throughput Bun HTTP microservice with direct SQL client and PostgreSQL storage. | [API Guide](./apps/api/README.md) |
+| **[`/apps/web`](./apps/web)** | Angular + NG-ZORRO responsive dashboard (mobile/tablet/desktop). Built to `dist/` and served via Nginx (Docker) or Bun (Prisma Compute). | [Web Guide](./apps/web/README.md) |
 | **Root (`/`)** | Orchestration (`docker-compose.yml`, `module.ts`, `prisma.config.ts`) and CI/CD pipelines. | See Below |
 
 ---
@@ -124,12 +125,12 @@ The repository also retains compatibility with **Prisma Composer** to declare an
 ### 1. Install Dependencies
 ```bash
 npm install
-cd backend && npm install && cd ..
-cd frontend && npm install && cd ..
-cd pie && python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt && cd ..
+cd apps/api && npm install && cd ../..
+cd apps/web && npm install && cd ../..
+cd edge/telemetry-upload && python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt && cd ../..
 ```
 
 ### 2. Run Locally
-- **Backend:** `cd backend && bun run src/server.ts`
-- **Frontend:** `cd frontend && npm run dev` (Accessible at `http://localhost:5173`)
-- **Edge Node (Simulation):** `cd pie && ALLOW_SIMULATION=true python client.py`
+- **API:** `cd apps/api && bun run src/server.ts`
+- **Web:** `cd apps/web && npm start` (Angular dev server on http://localhost:4200, `/api` proxied to :5000) or `npm run build` for production (`dist/`).
+- **Edge Node (Simulation):** `cd edge/telemetry-upload && ALLOW_SIMULATION=true python client.py`

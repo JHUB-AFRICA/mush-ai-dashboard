@@ -3,9 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "npm run build:backend && npm run build:frontend",
-    "build:backend": "cd backend && bun build src/server.ts --target=bun --outfile dist/server.mjs",
-    "build:frontend": "cd frontend && npm run build && bun build server.ts --target=bun --outfile dist/server.js",
+    "setup": "npm ci && npm --prefix apps/api ci && npm --prefix apps/web ci",
+    "build": "npm run build:api && npm run build:web",
+    "build:api": "cd apps/api && bun build src/server.ts --target=bun --outfile dist/server.mjs",
+    "build:web": "cd apps/web && npm run build && bun build server.ts --target=bun --outfile dist/server.js",
     "dev": "npm run build && npx prisma dev ",
     "deploy:preview": "npm run build && npx prisma deploy  --stage preview --json",
     "deploy:prod": "npm run build && npx prisma deploy  --json"
