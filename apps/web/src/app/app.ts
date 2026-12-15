@@ -1,5 +1,5 @@
-import { BreakpointObserver, Breakpoints } from '@angular/cdk/layout';
-import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import { BreakpointObserver } from '@angular/cdk/layout';
+import { Component, DestroyRef, HostListener, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { NzButtonModule } from 'ng-zorro-antd/button';
@@ -53,7 +53,6 @@ const NAV: NavItem[] = [
           [(nzCollapsed)]="siderCollapsed"
           [nzTrigger]="null"
           [nzTheme]="'dark'"
-          nzBreakpoint="lg"
         >
           <div class="logo" [class.collapsed]="effectiveCollapsed()">
             <div class="logo-dots" aria-hidden="true">
@@ -132,7 +131,7 @@ const NAV: NavItem[] = [
       [nzVisible]="mobileNavOpen()"
       nzPlacement="left"
       nzTitle="Smart Mushroom Farm"
-      [nzWidth]="280"
+      [nzWidth]="drawerWidth()"
       (nzOnClose)="closeMobileNav()"
     >
       <ng-container *nzDrawerContent>
@@ -152,8 +151,8 @@ const NAV: NavItem[] = [
       </ng-container>
     </nz-drawer>
 
-    <!-- Mobile / small-tablet bottom tab bar -->
-    @if (isMobile() || isTablet()) {
+    <!-- Mobile bottom tab bar (tablet/desktop use the sider) -->
+    @if (isMobile()) {
       <nav class="bottom-nav" aria-label="Primary">
         @for (item of bottomNav(); track item.path) {
           <a
@@ -220,7 +219,7 @@ const NAV: NavItem[] = [
       .refresh-btn { display:inline-flex; align-items:center; gap:6px; }
 
       .content { padding: 22px; max-width: 1280px; width: 100%; margin: 0 auto; }
-      .content.with-bottom-nav { padding-bottom: 84px; }
+      .content.with-bottom-nav { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
       .footer { text-align:center; margin-top: 28px; font-size: 12px; }
       .muted { color:#6b728a; }
 
@@ -236,24 +235,26 @@ const NAV: NavItem[] = [
       .bottom-item {
         flex: 1; display:flex; flex-direction:column; align-items:center; gap:2px;
         color:#6b728a; font-size:10px; font-weight:600; padding: 6px 2px; border-radius:10px;
-        text-decoration: none; min-height: 48px; justify-content:center;
+        text-decoration: none; min-height: 54px; justify-content:center; min-width: 0;
       }
+      .bottom-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
       .bottom-icon { font-size: 20px; }
       .bottom-active { color:#262571; background:#f0f0fa; }
 
-      @media (max-width: 991px) {
+      @media (max-width: 1023px) {
         .content { padding: 16px; }
+        /* tablet: hide the "last sync" text, keep icon actions */
+        .sync-text { display: none; }
       }
       @media (max-width: 767px) {
-        .header { padding: 0 10px; height: 58px; }
+        .header { padding: 0 10px; height: 58px; gap: 8px; }
         .brand-sub { display: none; }
         .brand-title { font-size: 14px; }
         .hide-sm { display: none !important; }
         .content { padding: 14px 12px; }
       }
-      @media (max-width: 480px) {
-        .hide-md { display: none !important; }
-        .sync-text { display:none; }
+      @media (max-width: 400px) {
+        .brand-mark { display: none; }
       }
     `,
   ],
@@ -272,10 +273,13 @@ export class App {
   readonly isMobile = signal(false);
   readonly isTablet = signal(false);
   readonly currentRoute = signal('/overview');
+  readonly viewportWidth = signal(typeof window !== 'undefined' ? window.innerWidth : 1280);
 
-  readonly effectiveCollapsed = computed(
-    () => this.siderCollapsed() || this.isTablet(),
-  );
+  // Device classes: mobile <768 (drawer + bottom bar), tablet 768-1023
+  // (collapsed icon sider, no bottom bar), desktop >=1024 (full sider).
+  readonly effectiveCollapsed = computed(() => this.siderCollapsed());
+
+  readonly drawerWidth = computed(() => Math.min(320, Math.round(this.viewportWidth() * 0.85)));
 
   readonly bottomNav = computed(() => [
     { path: '/overview', label: 'Overview', icon: 'dashboard', shortLabel: 'Home' },
@@ -296,14 +300,18 @@ export class App {
       });
 
     this.breakpointObserver
-      .observe([Breakpoints.XSmall, Breakpoints.Small])
+      .observe('(max-width: 767.98px)')
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((s) => this.isMobile.set(s.matches));
 
     this.breakpointObserver
-      .observe('(min-width: 768px) and (max-width: 1023px)')
+      .observe('(min-width: 768px) and (max-width: 1023.98px)')
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((s) => this.isTablet.set(s.matches));
+      .subscribe((s) => {
+        this.isTablet.set(s.matches);
+        // Tablets start with a collapsed icon sider; the header toggle can expand it.
+        if (s.matches) this.siderCollapsed.set(true);
+      });
   }
 
   isActive(path: string): boolean {
@@ -320,5 +328,10 @@ export class App {
 
   closeMobileNav(): void {
     this.mobileNavOpen.set(false);
+  }
+
+  @HostListener('window:resize')
+  onResize(): void {
+    this.viewportWidth.set(window.innerWidth);
   }
 }

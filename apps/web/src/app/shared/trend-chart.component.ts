@@ -115,10 +115,10 @@ interface Pt {
       .sw.hum {
         background: #2a4695;
       }
-      @media (max-width: 575px) {
-        .chart {
-          height: 210px;
-        }
+      @media (max-width: 767px) {
+        .chart-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 0 2px; }
+        .chart { min-width: 540px; height: 230px; }
+        .legend .right { margin-left: 0; }
       }
     `,
   ],

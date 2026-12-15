@@ -21,8 +21,19 @@ success/warning/error/info variables are overridden to the palette above in
 
 ## 📱 Responsive UX
 
-| Breakpoint | Layout |
-|---|---|
+One breakpoint system is used across the shell (CDK `BreakpointObserver`),
+NG-ZORRO grid columns, and component CSS:
+
+| Device | Width | Layout |
+|---|---|---|
+| **Mobile** | `< 768px` | No sidebar — hamburger drawer + fixed bottom tab bar (Home/Live/Cams/Batches/Graphs/Settings, safe-area aware), single-column stacking, full-width primary actions/selects, vertical grow-cycle steps, horizontally scrollable charts (readable text, no distortion), short tab labels on Batches, 40px touch targets, 16px inputs (no iOS focus zoom) |
+| **Tablet** | `768–1023px` | Collapsed icon sidebar (72px, expandable via the header toggle), **no bottom bar**, 2-up metrics, stacked cards, full-width tables/descriptions scroll internally where needed |
+| **Desktop** | `>= 1024px` | Expanded sidebar (232px, collapsible), 4-up hero metrics, chart + alerts side by side |
+
+Grids use NG-ZORRO responsive columns (`nzXs`…`nzXl`); wide tables scroll
+horizontally on small screens instead of overflowing the page.
+
+---|---|
 | **Desktop ≥ 1024px** | Expanded sidebar (232px, collapsible to icons), 4-up metric grid, 2-column chart/alert row |
 | **Tablet 640–1023px** | Icon-only collapsed sidebar (72px) + bottom tab bar on small tablets, 2-up metrics, stacked cards |
 | **Mobile < 640px** | No sidebar — hamburger drawer + fixed bottom tab bar (Home/Live/Cams/Batches/Graphs/Settings), 1–2 column grids, full-width buttons/selects, touch-friendly targets |

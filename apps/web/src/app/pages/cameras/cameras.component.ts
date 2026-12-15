@@ -101,7 +101,7 @@ import { TelemetryStore } from '../../core/services/telemetry.store';
       .cap-meta { display:flex; flex-direction:column; gap:6px; }
       .cap-date { font-size:12px; }
       .updated { margin-top: 12px; }
-      @media (max-width:575px){ .row-head button{ width:100%; } }
+      @media (max-width:767px){ .row-head button{ width:100%; } .row-head > div { min-width: 0; } }
     `,
   ],
 })

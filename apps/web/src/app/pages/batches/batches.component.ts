@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, HostListener, computed, inject, signal } from '@angular/core';
 import { FormBuilder, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
 import { NzButtonModule } from 'ng-zorro-antd/button';
 import { NzCardModule } from 'ng-zorro-antd/card';
@@ -78,7 +78,7 @@ const STRAINS = ['Oyster PoHu', 'Oyster Grey', 'Shiitake', 'Lion’s Mane', 'Eno
 
     <nz-tabs [(nzSelectedIndex)]="activeTab">
       <!-- Overview -->
-      <nz-tab nzTitle="Overview & Phenology">
+      <nz-tab [nzTitle]="tabOverviewTpl">
         <nz-card [nzBordered]="true">
           <nz-card-meta [nzTitle]="'Batch Setup: ' + currentBatch().code"></nz-card-meta>
           <div nz-row [nzGutter]="[16, 16]" class="stats-row">
@@ -102,7 +102,7 @@ const STRAINS = ['Oyster PoHu', 'Oyster Grey', 'Shiitake', 'Lion’s Mane', 'Eno
             </div>
           </div>
 
-          <nz-descriptions nzBordered [nzColumn]="{ xs: 1, sm: 2 }">
+          <nz-descriptions nzBordered [nzColumn]="{ xs: 1, md: 2 }">
             <nz-descriptions-item nzTitle="Substrate">{{ currentBatch().substrateComposition || '70% wheat straw, 30% sawdust' }}</nz-descriptions-item>
             <nz-descriptions-item nzTitle="Inoculated">{{ currentBatch().inoculationDate | date: 'mediumDate' }}</nz-descriptions-item>
             <nz-descriptions-item nzTitle="Current Stage"><nz-tag nzColor="processing">{{ currentBatch().currentStage }}</nz-tag></nz-descriptions-item>
@@ -112,7 +112,7 @@ const STRAINS = ['Oyster PoHu', 'Oyster Grey', 'Shiitake', 'Lion’s Mane', 'Eno
       </nz-tab>
 
       <!-- Yield -->
-      <nz-tab nzTitle="Yield & Biological Efficiency">
+      <nz-tab [nzTitle]="tabYieldTpl">
         <div nz-row [nzGutter]="[16, 16]" class="stats-row">
           <div nz-col [nzXs]="24" [nzSm]="8">
             <div class="stat-box">
@@ -159,7 +159,7 @@ const STRAINS = ['Oyster PoHu', 'Oyster Grey', 'Shiitake', 'Lion’s Mane', 'Eno
                         <td><b>{{ y.freshWeightKg }} kg</b></td>
                       </tr>
                     } @empty {
-                      <tr><td colspan="3" class="muted center">No flushes harvested yet. Record your first harvest on the right.</td></tr>
+                      <tr><td colspan="3" class="muted center">No flushes harvested yet. Record your first harvest using the form.</td></tr>
                     }
                   </tbody>
                 </nz-table>
@@ -194,7 +194,7 @@ const STRAINS = ['Oyster PoHu', 'Oyster Grey', 'Shiitake', 'Lion’s Mane', 'Eno
       </nz-tab>
 
       <!-- Records -->
-      <nz-tab nzTitle="Anomaly & Event Records">
+      <nz-tab [nzTitle]="tabRecordsTpl">
         <nz-card nzTitle="Chamber Anomaly & Contamination Log" [nzBordered]="true">
           <p class="card-sub">Field events for {{ currentBatch().code }}</p>
           <nz-list>
@@ -204,7 +204,7 @@ const STRAINS = ['Oyster PoHu', 'Oyster Grey', 'Shiitake', 'Lion’s Mane', 'Eno
                 <b>Trichoderma Inspection Clean</b>
                 <div class="muted">No green mold or fungal contaminants detected during flush 1 inspection.</div>
               </div>
-              <span class="muted">Yesterday</span>
+              <span class="muted record-time">Yesterday</span>
             </nz-list-item>
             <nz-list-item>
               <nz-tag nzColor="warning">Power</nz-tag>
@@ -212,12 +212,16 @@ const STRAINS = ['Oyster PoHu', 'Oyster Grey', 'Shiitake', 'Lion’s Mane', 'Eno
                 <b>Power Supply Fluctuation</b>
                 <div class="muted">Edge node rebooted gracefully after a minor line voltage dip (12m downtime).</div>
               </div>
-              <span class="muted">3 days ago</span>
+              <span class="muted record-time">3 days ago</span>
             </nz-list-item>
           </nz-list>
         </nz-card>
       </nz-tab>
     </nz-tabs>
+
+    <ng-template #tabOverviewTpl><span class="tab-full">Overview &amp; Phenology</span><span class="tab-short">Overview</span></ng-template>
+    <ng-template #tabYieldTpl><span class="tab-full">Yield &amp; Biological Efficiency</span><span class="tab-short">Yield &amp; BE%</span></ng-template>
+    <ng-template #tabRecordsTpl><span class="tab-full">Anomaly &amp; Event Records</span><span class="tab-short">Records</span></ng-template>
 
     <!-- New batch drawer -->
     <nz-drawer
@@ -297,17 +301,24 @@ const STRAINS = ['Oyster PoHu', 'Oyster Grey', 'Shiitake', 'Lion’s Mane', 'Eno
       .stats-row { margin-bottom:16px; }
       .stat-box { background:#fff; border:1px solid #e6e8f2; border-radius:14px; padding:18px 20px; height:100%; }
       .stat-label { font-size:11px; font-weight:600; color:#6b728a; text-transform:uppercase; letter-spacing:.05em; margin-bottom:6px; display:flex; align-items:center; gap:6px; }
-      .stat-value { font-size:28px; font-weight:600; color:#262571; line-height:1.2; }
+      .stat-value { font-size:clamp(21px, 5vw, 28px); font-weight:600; color:#262571; line-height:1.2; }
       .stat-value .unit { font-size:14px; color:#6b728a; margin-left:4px; }
       .stat-value.strain { font-size:20px; }
       .be { color:#3ea945; }
-      .be-row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+      .be-row { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
       .table-responsive { width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; }
-      .record-main { flex:1; margin-left:8px; }
+      .record-main { flex:1 1 200px; margin-left:8px; min-width: 0; }
+      .record-time { margin-left: auto; white-space: nowrap; }
       .drawer-actions { display:flex; gap:10px; justify-content:flex-end; margin-top:8px; flex-wrap:wrap; }
-      @media (max-width:575px){
-        .batch-select{ min-width:0; width:100%; }
+      .tab-short { display: none; }
+      ::ng-deep .ant-list-item { flex-wrap: wrap; row-gap: 6px; }
+      @media (max-width:767px){
+        .tab-full { display: none; }
+        .tab-short { display: inline; }
+        .batch-picker { flex-direction: column; align-items: stretch; }
+        .batch-select{ display:block; min-width:0; width:100%; }
         .row-head button{ width:100%; }
+        .drawer-actions button{ flex: 1 1 140px; }
       }
     `,
   ],
@@ -342,7 +353,13 @@ export class BatchesComponent {
   });
   readonly bePercentCapped = computed(() => Math.min(100, Math.round(this.bePct())));
 
-  readonly drawerWidth = computed(() => (typeof window !== 'undefined' && window.innerWidth < 576 ? '92vw' : 440));
+  readonly viewportWidth = signal(typeof window !== 'undefined' ? window.innerWidth : 1280);
+  readonly drawerWidth = computed(() => Math.min(440, Math.round(this.viewportWidth() * 0.92)));
+
+  @HostListener('window:resize')
+  onResize(): void {
+    this.viewportWidth.set(window.innerWidth);
+  }
 
   readonly yieldForm = this.fb.group({
     flushNumber: this.fb.nonNullable.control(1, [Validators.required, Validators.min(1)]),

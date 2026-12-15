@@ -61,9 +61,9 @@ const KEYS = Object.keys(METRIC_META) as MetricKey[];
                   {{ meta[key].label }} <span class="muted">({{ meta[key].unit }})</span>
                 </span>
                 <span class="bounds">
-                  <nz-input-number [formControlName]="key + 'Min'" [nzStep]="meta[key].step" [nzPrecision]="key === 'co2' || key === 'light' ? 0 : 1" style="width:96px" [attr.aria-label]="meta[key].label + ' minimum'"></nz-input-number>
+                  <nz-input-number class="bound-input" [formControlName]="key + 'Min'" [nzStep]="meta[key].step" [nzPrecision]="key === 'co2' || key === 'light' ? 0 : 1" [attr.aria-label]="meta[key].label + ' minimum'"></nz-input-number>
                   <span class="muted">to</span>
-                  <nz-input-number [formControlName]="key + 'Max'" [nzStep]="meta[key].step" [nzPrecision]="key === 'co2' || key === 'light' ? 0 : 1" style="width:96px" [attr.aria-label]="meta[key].label + ' maximum'"></nz-input-number>
+                  <nz-input-number class="bound-input" [formControlName]="key + 'Max'" [nzStep]="meta[key].step" [nzPrecision]="key === 'co2' || key === 'light' ? 0 : 1" [attr.aria-label]="meta[key].label + ' maximum'"></nz-input-number>
                 </span>
               </div>
             }
@@ -82,7 +82,7 @@ const KEYS = Object.keys(METRIC_META) as MetricKey[];
       <div nz-col [nzXs]="24" [nzLg]="12">
         <nz-card nzTitle="Ecosystem Topology" [nzBordered]="true">
           <p class="card-sub">Infrastructure links across hardware &amp; cloud</p>
-          <nz-descriptions nzBordered [nzColumn]="{ xs: 1, sm: 2 }" nzSize="small">
+          <nz-descriptions nzBordered [nzColumn]="1" nzSize="small" class="desc-single">
             <nz-descriptions-item nzTitle="Microcontroller">Arduino (C++ on PlatformIO)</nz-descriptions-item>
             <nz-descriptions-item nzTitle="Edge Processor">Raspberry Pi (Python edge daemon)</nz-descriptions-item>
             <nz-descriptions-item nzTitle="Telemetry Buffer">Moving Average Noise Filter (Window: 5)</nz-descriptions-item>
@@ -125,11 +125,16 @@ const KEYS = Object.keys(METRIC_META) as MetricKey[];
       .threshold-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 0; border-bottom:1px solid #f0f1f7; flex-wrap:wrap; }
       .threshold-label { font-size:13px; font-weight:600; color:#262571; display:inline-flex; align-items:center; gap:7px; }
       .bounds { display:inline-flex; align-items:center; gap:8px; }
+      .bound-input { width: 104px; }
       .actions { display:flex; gap:10px; margin-top:16px; flex-wrap:wrap; }
       .table-responsive { width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; }
-      @media (max-width:575px){
+      ::ng-deep .desc-single .ant-descriptions-view { overflow-x: auto; }
+      ::ng-deep .desc-single table { width: 100%; }
+      @media (max-width:767px){
         .threshold-row{ align-items:flex-start; flex-direction:column; }
-        .actions button{ flex:1; }
+        .bounds{ width:100%; }
+        .bound-input{ width:auto; flex:1; min-width:0; }
+        .actions button{ flex:1 1 160px; }
       }
     `,
   ],

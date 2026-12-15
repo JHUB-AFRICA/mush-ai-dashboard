@@ -62,11 +62,16 @@
   --ant-background-color-base: #f5f7fb;
 }
 
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
 html,
 body {
   margin: 0;
   padding: 0;
   min-height: 100%;
+  overflow-x: clip;
   background: var(--bg);
   color: var(--text);
   font-family:
@@ -94,7 +99,7 @@ body {
 }
 .page-header h2 {
   margin: 0;
-  font-size: 24px;
+  font-size: clamp(20px, 2.6vw, 24px);
   font-weight: 700;
   color: var(--jhub-navy);
   letter-spacing: -0.01em;
@@ -167,6 +172,57 @@ body {
   margin-top: 6px;
   font-size: 12px;
   color: var(--text-muted);
+}
+
+/* ---------- Responsive tuning (mobile <768, tablet 768-1023, desktop >=1024) ---------- */
+@media (max-width: 1023px) {
+  .ant-card-body {
+    padding: 18px;
+  }
+}
+
+@media (max-width: 767px) {
+  .page-header {
+    margin-bottom: 14px;
+  }
+  .page-header p {
+    font-size: 13px;
+  }
+  .ant-card-body {
+    padding: 16px;
+  }
+  .ant-card-head {
+    padding: 0 16px;
+    min-height: 44px;
+  }
+  /* Prevent iOS Safari auto-zoom on focus (inputs must be >=16px) */
+  .ant-input,
+  .ant-input-number-input,
+  textarea.ant-input {
+    font-size: 16px;
+  }
+  .ant-table {
+    font-size: 13px;
+  }
+}
+
+/* Comfortable touch targets on touch devices */
+@media (pointer: coarse) {
+  .ant-btn {
+    min-height: 40px;
+  }
+  .ant-input,
+  .ant-input-number {
+    min-height: 40px;
+  }
+  .ant-select-single .ant-select-selector {
+    height: 40px;
+    align-items: center;
+  }
+  .ant-radio-button-wrapper {
+    min-height: 40px;
+    line-height: 38px;
+  }
 }
 
 /* scrollbar */

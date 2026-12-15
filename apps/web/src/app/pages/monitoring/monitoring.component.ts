@@ -88,7 +88,7 @@ import { TelemetryStore } from '../../core/services/telemetry.store';
       <div nz-col [nzXs]="24" [nzLg]="12">
         <nz-card nzTitle="Chamber Probe Drill-down" [nzBordered]="true">
           <p class="card-sub">Sensor metrics mapped to the active rack probe</p>
-          <nz-descriptions nzBordered [nzColumn]="{ xs: 1, sm: 2 }" nzSize="small">
+          <nz-descriptions nzBordered [nzColumn]="1" nzSize="small" class="desc-single">
             <nz-descriptions-item nzTitle="Air Exchange (ACH Est.)">4.1 ACH · Adequate circulation</nz-descriptions-item>
             <nz-descriptions-item nzTitle="Substrate FDR Sensor">
               {{ store.telemetry()?.moisture != null ? store.telemetry()!.moisture + '% moisture' : 'Waiting for sensor' }}
@@ -118,17 +118,19 @@ import { TelemetryStore } from '../../core/services/telemetry.store';
 
       .room-metric { background:#f7f8fc; border:1px solid #e6e8f2; padding:12px 14px; border-radius:12px; height:100%; }
       .room-metric-label { color:#6b728a; font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; margin-bottom:4px; display:flex; gap:6px; align-items:center; }
-      .room-metric-value { font-weight:600; color:#262571; font-size:18px; }
+      .room-metric-value { font-weight:600; color:#262571; font-size:clamp(15px, 4vw, 18px); }
       .muted-box { opacity:.65; }
 
       .snapshot { position:relative; border-radius:12px; overflow:hidden; border:1px solid #e6e8f2; }
-      .snapshot img { width:100%; height:260px; object-fit:cover; display:block; }
+      .snapshot img { width:100%; height:auto; aspect-ratio:16/9; max-height:320px; object-fit:cover; display:block; }
       .snapshot-tag {
         position:absolute; left:12px; bottom:12px;
         background:rgba(27,26,82,.88); color:#fff;
         padding:5px 12px; border-radius:8px; font-size:11px;
       }
-      @media (max-width:575px){ .snapshot img{ height:200px; } }
+      @media (max-width:767px){ .snapshot img{ aspect-ratio:4/3; } }
+      ::ng-deep .desc-single .ant-descriptions-view { overflow-x: auto; }
+      ::ng-deep .desc-single table { width: 100%; }
     `,
   ],
 })

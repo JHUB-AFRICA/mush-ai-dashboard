@@ -81,10 +81,9 @@ import { MetricKey, Telemetry } from '../core/models/telemetry.model';
       .area {
         stroke: none;
       }
-      @media (max-width: 575px) {
-        .chart {
-          height: 260px;
-        }
+      @media (max-width: 767px) {
+        .chart-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 0 2px; }
+        .chart { min-width: 560px; height: 270px; }
       }
     `,
   ],

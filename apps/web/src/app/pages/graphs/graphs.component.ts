@@ -115,11 +115,13 @@ const RANGES: { label: string; hours: number }[] = [
       .control-label { font-size:11px; font-weight:600; color:#6b728a; text-transform:uppercase; letter-spacing:.05em; }
       .var-select { min-width: 240px; }
       .chart-head { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; margin: 8px 0 12px; }
-      @media (max-width:575px){
-        .var-select{ min-width:0; width:100%; }
+      @media (max-width:767px){
+        .var-select{ display:block; min-width:0; width:100%; }
         .control-group{ width:100%; }
-        .range-group{ display:flex; flex-wrap:wrap; }
+        .range-group{ display:flex; width:100%; }
+        .range-group ::ng-deep .ant-radio-button-wrapper { flex:1; text-align:center; }
         .row-head button{ width:100%; }
+        .chart-head{ flex-direction:column; gap:2px; }
       }
     `,
   ],

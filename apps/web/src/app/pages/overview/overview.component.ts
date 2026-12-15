@@ -1,4 +1,6 @@
-import { Component, computed, inject } from '@angular/core';
+import { BreakpointObserver } from '@angular/cdk/layout';
+import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NzAlertModule } from 'ng-zorro-antd/alert';
 import { NzBadgeModule } from 'ng-zorro-antd/badge';
 import { NzButtonModule } from 'ng-zorro-antd/button';
@@ -113,7 +115,7 @@ const STAGES = ['Inoculation', 'Incubation', 'Colonisation', 'Pinning', 'Fruitin
         <span class="muted">Stage: <b>{{ currentStageLabel() }}</b> · {{ activeBatchCode() }}</span>
       </ng-template>
       <div class="steps-scroll">
-        <nz-steps [nzCurrent]="activeStageIndex()" nzSize="small">
+        <nz-steps [nzCurrent]="activeStageIndex()" nzSize="small" [nzDirection]="isMobile() ? 'vertical' : 'horizontal'">
           @for (s of stages; track s) {
             <nz-step [nzTitle]="s"></nz-step>
           }
@@ -211,22 +213,41 @@ const STAGES = ['Inoculation', 'Incubation', 'Colonisation', 'Pinning', 'Fruitin
       .health-item.last { margin-left:auto; }
       .health-item b { color:#262571; }
 
-      .steps-scroll { overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
-      .steps-scroll ::ng-deep .ant-steps { min-width: 560px; }
+      .steps-scroll { padding-bottom: 4px; }
+      @media (min-width: 768px) {
+        .steps-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        .steps-scroll ::ng-deep .ant-steps { min-width: 680px; }
+      }
+      ::ng-deep .ant-list-item { flex-wrap: wrap; row-gap: 6px; }
 
       .delta { color:#3ea945; font-size:12px; margin-top:6px; font-weight:600; }
-      .alert-text { flex:1; font-size:13px; }
+      .alert-text { flex:1 1 200px; min-width: 0; font-size:13px; }
       .alert-time { color:#6b728a; font-size:11px; white-space:nowrap; margin-left:auto; }
 
-      @media (max-width: 575px) {
-        ::ng-deep .hero .ant-card-body { padding: 18px; }
+      @media (max-width: 767px) {
+        ::ng-deep .hero .ant-card-body { padding: 18px 16px; }
         .health-item.last { margin-left: 0; }
+        .health-row { gap: 8px 18px; }
+        .hero-top { gap: 10px; }
+      }
+      @media (max-width: 400px) {
+        .chip { padding: 10px 12px; min-height: 84px; }
+        .chip-label { font-size: 10px; }
       }
     `,
   ],
 })
 export class OverviewComponent {
+  private readonly destroyRef = inject(DestroyRef);
   protected readonly store = inject(TelemetryStore);
+  protected readonly isMobile = signal(false);
+
+  constructor() {
+    inject(BreakpointObserver)
+      .observe('(max-width: 767.98px)')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((s) => this.isMobile.set(s.matches));
+  }
   protected readonly stages = STAGES;
   protected readonly formatAge = formatAge;
 
