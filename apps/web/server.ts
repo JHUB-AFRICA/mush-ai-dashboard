@@ -4,16 +4,31 @@
  * (root script: `bun build server.ts --target=bun --outfile dist/server.js`).
  *
  * In Docker, Nginx serves the bundle and proxies /api to the backend.
- * On Prisma Compute there is no Nginx, so when API_URL (or API_ORIGIN /
- * BACKEND_URL) is set this server proxies /api/* and /health to the API
- * service; otherwise it only serves static files.
+ * On Prisma there is no Nginx: the web service declares a raw-HTTP
+ * dependency on the API service (see service.ts/module.ts) and this server
+ * proxies /api/* and /health through that binding (service.load().api).
+ * API_URL (or API_ORIGIN / BACKEND_URL) remains as a fallback for running
+ * the built server directly (local/Docker-style setups).
  */
 import service from "./src/service.ts";
 import { statSync, readFileSync } from "node:fs";
 import { join, extname } from "node:path";
 
 const DIST = new URL(".", import.meta.url).pathname;
-const API_ORIGIN = (process.env.API_URL ?? process.env.API_ORIGIN ?? process.env.BACKEND_URL ?? "").replace(/\/+$/, "");
+interface ApiBinding {
+  url: string;
+  fetch: (path: string, init?: RequestInit) => Promise<Response>;
+}
+
+let apiBinding: ApiBinding | null = null;
+try {
+  // Composer binding (Prisma dev/deploy): { url, fetch } for the API service.
+  apiBinding = (service.load() as { api?: ApiBinding } | undefined)?.api ?? null;
+} catch {
+  // Running outside Composer (local `bun dist/server.js`) — env fallback below.
+}
+
+const API_ORIGIN = (apiBinding?.url ?? process.env.API_URL ?? process.env.API_ORIGIN ?? process.env.BACKEND_URL ?? "").replace(/\/+$/, "");
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -41,15 +56,33 @@ function serveFile(filePath: string): Response {
 }
 
 async function proxyToApi(req: Request, url: URL): Promise<Response> {
-  const target = `${API_ORIGIN}${url.pathname}${url.search}`;
   const headers = new Headers(req.headers);
   headers.delete("host");
-  return fetch(target, {
+  // Ask upstream for identity encoding: forwarding a gzipped fetch Response
+  // verbatim breaks larger bodies (its content-length no longer matches the
+  // decompressed stream Bun hands back, truncating e.g. /api/captures to 0).
+  headers.delete("accept-encoding");
+  const init = {
     method: req.method,
     headers,
     body: req.method === "GET" || req.method === "HEAD" ? undefined : req.body,
     duplex: req.method === "GET" || req.method === "HEAD" ? undefined : "half",
-  } as RequestInit);
+  } as RequestInit;
+  const upstream = apiBinding
+    ? // Composer raw-HTTP client: resolves the path against the API origin.
+      await apiBinding.fetch(`${url.pathname}${url.search}`, init)
+    : await fetch(`${API_ORIGIN}${url.pathname}${url.search}`, init);
+  // Materialize the body and drop stale length/encoding headers.
+  const body = await upstream.text();
+  const respHeaders = new Headers(upstream.headers);
+  respHeaders.delete("content-length");
+  respHeaders.delete("content-encoding");
+  const setCookies = (upstream.headers as { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];
+  if (setCookies.length) {
+    respHeaders.delete("set-cookie");
+    for (const cookie of setCookies) respHeaders.append("set-cookie", cookie);
+  }
+  return new Response(body, { status: upstream.status, headers: respHeaders });
 }
 
 Bun.serve({

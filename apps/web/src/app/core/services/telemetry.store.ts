@@ -11,18 +11,6 @@ import {
   Telemetry,
 } from '../models/telemetry.model';
 
-const FALLBACK_BATCH: Batch = {
-  id: 'default',
-  code: 'B2026-01',
-  strain: 'Oyster PoHu',
-  substrateComposition: '70% wheat straw, 30% sawdust',
-  substrateDryWeightKg: 12,
-  substrateMoisturePct: 62,
-  inoculationDate: new Date().toISOString(),
-  currentStage: 'Pinning',
-  yields: [],
-};
-
 @Injectable({ providedIn: 'root' })
 export class TelemetryStore {
   private readonly api = inject(ApiService);
@@ -45,9 +33,8 @@ export class TelemetryStore {
 
   readonly thresholds = this.thresholdsService.thresholds;
 
-  readonly activeBatch = computed<Batch>(
-    () => this.batches()[0] ?? FALLBACK_BATCH,
-  );
+  /** First batch from the API, or null when the user has not created one yet. */
+  readonly activeBatch = computed<Batch | null>(() => this.batches()[0] ?? null);
   readonly isLive = computed(() => Boolean(this.health()?.isLive));
   readonly hasData = computed(() => this.telemetry() !== null || this.history().length > 0);
 

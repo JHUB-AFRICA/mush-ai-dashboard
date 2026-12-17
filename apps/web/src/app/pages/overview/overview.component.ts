@@ -2,14 +2,13 @@ import { BreakpointObserver } from '@angular/cdk/layout';
 import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NzAlertModule } from 'ng-zorro-antd/alert';
-import { NzBadgeModule } from 'ng-zorro-antd/badge';
 import { NzButtonModule } from 'ng-zorro-antd/button';
 import { NzCardModule } from 'ng-zorro-antd/card';
 import { NzGridModule } from 'ng-zorro-antd/grid';
 import { NzIconModule } from 'ng-zorro-antd/icon';
 import { NzListModule } from 'ng-zorro-antd/list';
 import { NzSkeletonModule } from 'ng-zorro-antd/skeleton';
-import { NzStatisticModule } from 'ng-zorro-antd/statistic';
+import { NzEmptyModule } from 'ng-zorro-antd/empty';
 import { NzStepsModule } from 'ng-zorro-antd/steps';
 import { NzTagModule } from 'ng-zorro-antd/tag';
 import { RouterLink } from '@angular/router';
@@ -29,15 +28,14 @@ const STAGES = ['Inoculation', 'Incubation', 'Colonisation', 'Pinning', 'Fruitin
   standalone: true,
   imports: [
     NzAlertModule,
-    NzBadgeModule,
     NzButtonModule,
     NzCardModule,
     NzGridModule,
     NzIconModule,
     NzListModule,
     NzSkeletonModule,
-    NzStatisticModule,
     NzStepsModule,
+    NzEmptyModule,
     NzTagModule,
     TrendChartComponent,
     RouterLink,
@@ -62,7 +60,7 @@ const STAGES = ['Inoculation', 'Incubation', 'Colonisation', 'Pinning', 'Fruitin
       <div class="hero-top">
         <div>
           <div class="eyebrow">JHUB Africa · Smart Mushroom Farm</div>
-          <h1 class="greeting">Welcome back, Caroline</h1>
+          <h1 class="greeting">Welcome back, Hodari</h1>
           <p class="hero-sub">
             {{ today() }}
             ·
@@ -112,15 +110,29 @@ const STAGES = ['Inoculation', 'Incubation', 'Colonisation', 'Pinning', 'Fruitin
     <!-- Grow cycle -->
     <nz-card nzTitle="Grow cycle" [nzExtra]="stageExtraTpl" class="mb">
       <ng-template #stageExtraTpl>
-        <span class="muted">Stage: <b>{{ currentStageLabel() }}</b> · {{ activeBatchCode() }}</span>
+        @if (store.activeBatch(); as batch) {
+          <span class="muted">Stage: <b>{{ currentStageLabel() }}</b> · {{ batch.code }}</span>
+        } @else {
+          <span class="muted">No active batch</span>
+        }
       </ng-template>
-      <div class="steps-scroll">
-        <nz-steps [nzCurrent]="activeStageIndex()" nzSize="small" [nzDirection]="isMobile() ? 'vertical' : 'horizontal'">
-          @for (s of stages; track s) {
-            <nz-step [nzTitle]="s"></nz-step>
-          }
-        </nz-steps>
-      </div>
+      @if (store.activeBatch()) {
+        <div class="steps-scroll">
+          <nz-steps [nzCurrent]="activeStageIndex()" nzSize="small" [nzDirection]="isMobile() ? 'vertical' : 'horizontal'">
+            @for (s of stages; track s) {
+              <nz-step [nzTitle]="s"></nz-step>
+            }
+          </nz-steps>
+        </div>
+      } @else {
+        <nz-empty
+          nzNotFoundContent="No active batch yet — create one to start tracking the grow cycle."
+          [nzNotFoundFooter]="emptyBatchTpl"
+        ></nz-empty>
+        <ng-template #emptyBatchTpl>
+          <a nz-button nzType="primary" routerLink="/batches">Go to Batches</a>
+        </ng-template>
+      }
     </nz-card>
 
     <div nz-row [nzGutter]="[16, 16]">
@@ -133,13 +145,7 @@ const STAGES = ['Inoculation', 'Incubation', 'Colonisation', 'Pinning', 'Fruitin
       </div>
       <div nz-col [nzXs]="24" [nzLg]="8">
         <div nz-row [nzGutter]="[16, 16]">
-          <div nz-col [nzXs]="24" [nzSm]="12" [nzLg]="24">
-            <nz-card nzTitle="Power Draw (Estimated)" [nzBordered]="true">
-              <nz-statistic [nzValue]="486" nzSuffix="W" [nzValueStyle]="{ color: '#262571' }"></nz-statistic>
-              <div class="delta">↓ 6.2% vs yesterday <span class="muted">(estimated)</span></div>
-            </nz-card>
-          </div>
-          <div nz-col [nzXs]="24" [nzSm]="12" [nzLg]="24">
+          <div nz-col [nzXs]="24">
             <nz-card nzTitle="Live Chamber Alerts" [nzBordered]="true">
               <p class="card-sub">Calculated from incoming sensor readings &amp; your thresholds</p>
               @if (store.alerts().length) {
@@ -244,7 +250,7 @@ export class OverviewComponent {
 
   constructor() {
     inject(BreakpointObserver)
-      .observe('(max-width: 767.98px)')
+      .observe('(max-width: 1023.98px)')
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((s) => this.isMobile.set(s.matches));
   }
@@ -260,15 +266,17 @@ export class OverviewComponent {
     }),
   );
 
-  readonly activeBatchCode = computed(() => this.store.activeBatch().code || 'Batch 01');
-
   readonly activeStageIndex = computed(() => {
-    const name = (this.store.activeBatch().currentStage || 'Pinning').toLowerCase();
-    const i = STAGES.findIndex((s) => s.toLowerCase() === name);
+    const stage = this.store.activeBatch()?.currentStage;
+    if (!stage) return -1;
+    const i = STAGES.findIndex((s) => s.toLowerCase() === stage.toLowerCase());
     return i >= 0 ? i : 3;
   });
 
-  readonly currentStageLabel = computed(() => STAGES[this.activeStageIndex()]);
+  readonly currentStageLabel = computed(() => {
+    const i = this.activeStageIndex();
+    return i >= 0 ? STAGES[i] : 'No active batch';
+  });
 
   readonly heroChips = computed(() => {
     const t = this.store.telemetry();
