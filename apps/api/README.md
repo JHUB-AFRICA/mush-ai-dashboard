@@ -25,7 +25,7 @@ docker pull jhubafrica/sm-dashboard-backend:latest
 To run standalone:
 ```bash
 docker run -d \
-  -p 5000:5000 \
+  -p 5001:5000 \
   -e PORT=5000 \
   -e DATABASE_URL="postgres://user:password@host:5432/postgres?sslmode=require" \
   --name sm-backend \
@@ -166,3 +166,59 @@ npm run build
 ```bash
 npm run dev:local
 ```
+
+---
+
+## 🔐 Authentication (cookie-based)
+
+Dashboard data endpoints require a logged-in user. Accounts are stored in
+the `User` table (Argon2id password hashes via `Bun.password`) and sessions
+in the `Session` table (only SHA-256 token hashes are stored).
+
+| Endpoint | Description |
+|---|---|
+| `POST /api/auth/register` `{name,email,password}` | Create account (password ≥ 8 chars), sets the session cookie, returns `201 {user}` |
+| `POST /api/auth/login` `{email,password}` | Verify credentials, sets the session cookie |
+| `POST /api/auth/logout` | Delete the session and clear the cookie |
+| `GET /api/auth/me` | Current user from the cookie (`401` when logged out) |
+| `GET /api/captures` | Latest ESP32-CAM photos from S3 (`esp-captures/...`), each with its camera label (`cam`) + node, presigned URLs (1h). Requires `S3_BUCKET`/`S3_ENDPOINT`/`S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY` env on this service. |
+| `GET /api/stream` | Latest live VIGI stream URL pushed by the video tunnel (or `null`) |
+| `POST /api/stream` `{streamUrl}` | Tunnel-facing (public): store the current stream URL. If `BACKEND_API_SECRET` is set here, the Bearer token must match. |
+
+The cookie is `mush_ai_session`, `HttpOnly`, `SameSite=Lax`, `Path=/`,
+7-day expiry. It gets the `Secure` flag automatically on HTTPS (or when
+`COOKIE_SECURE=true`). `POST /api/telemetry` (edge ingestion) and
+`GET /api/commands/*` remain unauthenticated. CORS echoes the request
+origin and allows credentials so cross-origin deployments work.
+
+> **Temporary bypass (current):** dashboard data endpoints are open —
+> protection only applies when `AUTH_REQUIRED=true` is set on the API.
+> Auth endpoints remain functional, so accounts can still be created and
+> used. To re-enable protection, set `AUTH_REQUIRED=true` (Docker: root
+> `.env`) **and** `authEnabled: true` in the web environments, then rebuild/redeploy.
+
+### Where users are saved (Prisma database)
+
+Users and sessions live in the **same Postgres database Prisma provisions
+for this app** (`rawPostgres` named `database` in root `module.ts` — the
+database that also holds telemetry, batches and yields). The `User` /
+`Session` models are declared in `prisma/schema.prisma` with migration
+`20261215120000_auth`; the API also creates the tables idempotently on
+first use (`ensureTable()`), so a fresh stage database works without a
+manual migration step. Each Prisma stage/branch has its own database, so
+accounts are per-environment.
+
+### What enables account creation
+
+Registration is `POST /api/auth/register` on this API, so the API process
+must be running **with a reachable Postgres** and the browser must be able
+to reach `/api/*` on the web origin:
+
+| Environment | How |
+|---|---|
+| Prisma (recommended) | `npm run build && npx prisma dev` (local emulators, no cloud login) or `npm run deploy:prod`. The API service `expose`s a raw-HTTP port (`rawHttpContract`) and the web service consumes it via `rawHttp()` — wired in `module.ts` — so the web server proxies `/api/*` to the API with no manual URL config. |
+| Docker | `docker compose up` with `DATABASE_URL` in root `.env`; Nginx proxies `/api` to `backend:5000`. |
+| Manual local | `DATABASE_URL=postgres://… bun apps/api/src/server.ts` (defaults to port **5001** — macOS AirPlay squats 5000) plus the Angular dev server (its `proxy.conf.json` forwards `/api` to `:5001`). |
+
+Then open the web app, go to **Create an account**, and submit — the first
+account is created by registering (there is no seeded user).

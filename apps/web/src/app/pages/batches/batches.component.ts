@@ -3,8 +3,8 @@ import { Component, HostListener, computed, inject, signal } from '@angular/core
 import { FormBuilder, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
 import { NzButtonModule } from 'ng-zorro-antd/button';
 import { NzCardModule } from 'ng-zorro-antd/card';
-import { NzDatePickerModule } from 'ng-zorro-antd/date-picker';
 import { NzDescriptionsModule } from 'ng-zorro-antd/descriptions';
+import { NzEmptyModule } from 'ng-zorro-antd/empty';
 import { NzDrawerModule } from 'ng-zorro-antd/drawer';
 import { NzFormModule } from 'ng-zorro-antd/form';
 import { NzGridModule } from 'ng-zorro-antd/grid';
@@ -18,6 +18,7 @@ import { NzSelectModule } from 'ng-zorro-antd/select';
 import { NzTableModule } from 'ng-zorro-antd/table';
 import { NzTabsModule } from 'ng-zorro-antd/tabs';
 import { NzTagModule } from 'ng-zorro-antd/tag';
+import { Batch } from '../../core/models/telemetry.model';
 import { ApiService } from '../../core/services/api.service';
 import { TelemetryStore } from '../../core/services/telemetry.store';
 
@@ -33,7 +34,7 @@ const STRAINS = ['Oyster PoHu', 'Oyster Grey', 'Shiitake', 'Lion’s Mane', 'Eno
     FormsModule,
     NzButtonModule,
     NzCardModule,
-    NzDatePickerModule,
+    NzEmptyModule,
     NzDescriptionsModule,
     NzDrawerModule,
     NzFormModule,
@@ -54,9 +55,11 @@ const STRAINS = ['Oyster PoHu', 'Oyster Grey', 'Shiitake', 'Lion’s Mane', 'Eno
         <h2>Batch Cultivation &amp; Phenology</h2>
         <p>Batch specifications, biological efficiency (BE%), and harvest records.</p>
       </div>
-      <button nz-button nzType="primary" (click)="openDrawer()">
-        <span nz-icon nzType="plus"></span> Start New Batch
-      </button>
+      @if (store.batches().length) {
+        <button nz-button nzType="primary" (click)="openDrawer()">
+          <span nz-icon nzType="plus"></span> Start New Batch
+        </button>
+      }
     </div>
 
     @if (store.batches().length > 1) {
@@ -76,36 +79,37 @@ const STRAINS = ['Oyster PoHu', 'Oyster Grey', 'Shiitake', 'Lion’s Mane', 'Eno
       </div>
     }
 
+    @if (currentBatch(); as batch) {
     <nz-tabs [(nzSelectedIndex)]="activeTab">
       <!-- Overview -->
       <nz-tab [nzTitle]="tabOverviewTpl">
         <nz-card [nzBordered]="true">
-          <nz-card-meta [nzTitle]="'Batch Setup: ' + currentBatch().code"></nz-card-meta>
+          <nz-card-meta [nzTitle]="'Batch Setup: ' + batch.code"></nz-card-meta>
           <div nz-row [nzGutter]="[16, 16]" class="stats-row">
             <div nz-col [nzXs]="24" [nzSm]="12" [nzLg]="8">
               <div class="stat-box">
                 <div class="stat-label"><span nz-icon nzType="database"></span> Substrate Dry Weight</div>
-                <div class="stat-value mono">{{ currentBatch().substrateDryWeightKg }}<span class="unit">kg</span></div>
+                <div class="stat-value mono">{{ batch.substrateDryWeightKg }}<span class="unit">kg</span></div>
               </div>
             </div>
             <div nz-col [nzXs]="24" [nzSm]="12" [nzLg]="8">
               <div class="stat-box">
                 <div class="stat-label"><span nz-icon nzType="experiment"></span> Moisture at Filling</div>
-                <div class="stat-value mono">{{ currentBatch().substrateMoisturePct ?? 62 }}<span class="unit">%</span></div>
+                <div class="stat-value mono">{{ batch.substrateMoisturePct ?? 62 }}<span class="unit">%</span></div>
               </div>
             </div>
             <div nz-col [nzXs]="24" [nzSm]="12" [nzLg]="8">
               <div class="stat-box">
                 <div class="stat-label"><span nz-icon nzType="appstore"></span> Cultivation Strain</div>
-                <div class="stat-value strain">{{ currentBatch().strain }}</div>
+                <div class="stat-value strain">{{ batch.strain }}</div>
               </div>
             </div>
           </div>
 
           <nz-descriptions nzBordered [nzColumn]="{ xs: 1, md: 2 }">
-            <nz-descriptions-item nzTitle="Substrate">{{ currentBatch().substrateComposition || '70% wheat straw, 30% sawdust' }}</nz-descriptions-item>
-            <nz-descriptions-item nzTitle="Inoculated">{{ currentBatch().inoculationDate | date: 'mediumDate' }}</nz-descriptions-item>
-            <nz-descriptions-item nzTitle="Current Stage"><nz-tag nzColor="processing">{{ currentBatch().currentStage }}</nz-tag></nz-descriptions-item>
+            <nz-descriptions-item nzTitle="Substrate">{{ batch.substrateComposition || '70% wheat straw, 30% sawdust' }}</nz-descriptions-item>
+            <nz-descriptions-item nzTitle="Inoculated">{{ batch.inoculationDate | date: 'mediumDate' }}</nz-descriptions-item>
+            <nz-descriptions-item nzTitle="Current Stage"><nz-tag nzColor="processing">{{ batch.currentStage }}</nz-tag></nz-descriptions-item>
             <nz-descriptions-item nzTitle="Location">Room 1 · Rack A</nz-descriptions-item>
           </nz-descriptions>
         </nz-card>
@@ -145,7 +149,7 @@ const STRAINS = ['Oyster PoHu', 'Oyster Grey', 'Shiitake', 'Lion’s Mane', 'Eno
         <div nz-row [nzGutter]="[16, 16]">
           <div nz-col [nzXs]="24" [nzLg]="16">
             <nz-card nzTitle="Harvest Flush Logs" [nzBordered]="true">
-              <p class="card-sub">Recorded flushes for {{ currentBatch().code }}</p>
+              <p class="card-sub">Recorded flushes for {{ batch.code }}</p>
               <div class="table-responsive">
                 <nz-table #tbl [nzData]="yields()" nzSize="middle" [nzShowPagination]="false">
                   <thead>
@@ -193,35 +197,23 @@ const STRAINS = ['Oyster PoHu', 'Oyster Grey', 'Shiitake', 'Lion’s Mane', 'Eno
         </div>
       </nz-tab>
 
-      <!-- Records -->
-      <nz-tab [nzTitle]="tabRecordsTpl">
-        <nz-card nzTitle="Chamber Anomaly & Contamination Log" [nzBordered]="true">
-          <p class="card-sub">Field events for {{ currentBatch().code }}</p>
-          <nz-list>
-            <nz-list-item>
-              <nz-tag nzColor="success">Clean</nz-tag>
-              <div class="record-main">
-                <b>Trichoderma Inspection Clean</b>
-                <div class="muted">No green mold or fungal contaminants detected during flush 1 inspection.</div>
-              </div>
-              <span class="muted record-time">Yesterday</span>
-            </nz-list-item>
-            <nz-list-item>
-              <nz-tag nzColor="warning">Power</nz-tag>
-              <div class="record-main">
-                <b>Power Supply Fluctuation</b>
-                <div class="muted">Edge node rebooted gracefully after a minor line voltage dip (12m downtime).</div>
-              </div>
-              <span class="muted record-time">3 days ago</span>
-            </nz-list-item>
-          </nz-list>
-        </nz-card>
-      </nz-tab>
     </nz-tabs>
+    } @else {
+      <nz-card [nzBordered]="true">
+        <nz-empty
+          nzNotFoundContent="No batches yet — create your first batch to start tracking cultivation, yields and biological efficiency."
+          [nzNotFoundFooter]="emptyBatchTpl"
+        ></nz-empty>
+        <ng-template #emptyBatchTpl>
+          <button nz-button nzType="primary" (click)="openDrawer()">
+            <span nz-icon nzType="plus"></span> Start New Batch
+          </button>
+        </ng-template>
+      </nz-card>
+    }
 
     <ng-template #tabOverviewTpl><span class="tab-full">Overview &amp; Phenology</span><span class="tab-short">Overview</span></ng-template>
     <ng-template #tabYieldTpl><span class="tab-full">Yield &amp; Biological Efficiency</span><span class="tab-short">Yield &amp; BE%</span></ng-template>
-    <ng-template #tabRecordsTpl><span class="tab-full">Anomaly &amp; Event Records</span><span class="tab-short">Records</span></ng-template>
 
     <!-- New batch drawer -->
     <nz-drawer
@@ -338,17 +330,17 @@ export class BatchesComponent {
   readonly submittingBatch = signal(false);
   readonly selectedBatchId = signal<string | null>(null);
 
-  readonly currentBatch = computed(() => {
+  readonly currentBatch = computed<Batch | null>(() => {
     const all = this.store.batches();
-    if (!all.length) return this.store.activeBatch();
+    if (!all.length) return null;
     const id = this.selectedBatchId();
     return all.find((b) => b.id === id) ?? all[0];
   });
 
-  readonly yields = computed(() => this.currentBatch().yields ?? []);
+  readonly yields = computed(() => this.currentBatch()?.yields ?? []);
   readonly totalYield = computed(() => this.yields().reduce((s, y) => s + Number(y.freshWeightKg || 0), 0));
   readonly bePct = computed(() => {
-    const dry = this.currentBatch().substrateDryWeightKg;
+    const dry = this.currentBatch()?.substrateDryWeightKg ?? 0;
     return dry > 0 ? (this.totalYield() / dry) * 100 : 0;
   });
   readonly bePercentCapped = computed(() => Math.min(100, Math.round(this.bePct())));
@@ -383,11 +375,13 @@ export class BatchesComponent {
       this.yieldForm.markAllAsTouched();
       return;
     }
+    const batch = this.currentBatch();
+    if (!batch) return;
     const v = this.yieldForm.getRawValue();
     this.submittingYield.set(true);
     this.api
       .logYield({
-        batchId: this.currentBatch().id,
+        batchId: batch.id,
         flushNumber: Number(v.flushNumber),
         freshWeightKg: Number(v.freshWeightKg),
       })

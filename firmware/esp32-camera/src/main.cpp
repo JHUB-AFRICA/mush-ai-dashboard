@@ -206,7 +206,10 @@ static bool stepCaptureFrame(CapturePayload& out) {
 }
 
 // ---------- Step 3: Upload JPEG via HTTP POST ----------
-static bool stepUploadFrame(const CapturePayload& payload) {
+// Returns: 0 = failed, 1 = uploaded, 2 = uploaded + bridge asks for one
+// more snapshot frame (dashboard "Take snapshot", via X-Take-Snapshot
+// response header / takeSnapshot=true in the response body).
+static int stepUploadFrame(const CapturePayload& payload) {
   Serial.println("[STEP 3] Uploading frame to Raspberry Pi...");
   String url = String("/upload?cam=") +  CAM_ID + "&pos=" + payload.hint +
                "&node=" + NODE_NAME + "&ts=" + String(millis());
@@ -237,14 +240,16 @@ static bool stepUploadFrame(const CapturePayload& payload) {
     http.end();
 
     if (code >= 200 && code < 300) {
-      Serial.printf("[STEP 3] Upload OK | HTTP %d | %s\n", code, resp.c_str());
-      return true;
+      bool takeSnapshot = resp.indexOf("takeSnapshot=true") >= 0;
+      Serial.printf("[STEP 3] Upload OK | HTTP %d | %s%s\n", code, resp.c_str(),
+                    takeSnapshot ? " | SNAPSHOT REQUESTED" : "");
+      return takeSnapshot ? 2 : 1;
     }
     Serial.printf("[STEP 3] Retry %d/%d failed (HTTP %d): %s\n",
                   attempt, MAX_UPLOAD_RETRIES, code, resp.c_str());
     vTaskDelay(pdMS_TO_TICKS(700 * attempt));
   }
-  return false;
+  return 0;
 }
 
 // ---------- Step 4: Enter 30-Minute Deep Sleep ----------
@@ -285,9 +290,24 @@ static void cameraPipelineTask(void* pvParameters) {
       vTaskDelay(pdMS_TO_TICKS(200)); // Clear await before network POST
 
       // Step 3: HTTP Upload
-      stepUploadFrame(payload);
+      int uploadResult = stepUploadFrame(payload);
       free(payload.data);
       payload.data = nullptr;
+
+      // Step 3b: On-demand snapshot requested from the dashboard.
+      // The camera was powered down after the first frame, so
+      // stepCaptureFrame re-initialises it for this second frame.
+      if (uploadResult == 2) {
+        Serial.println("[SNAPSHOT] Capturing requested snapshot frame...");
+        payload.hint = "snapshot";
+        vTaskDelay(pdMS_TO_TICKS(200));
+        if (stepCaptureFrame(payload)) {
+          vTaskDelay(pdMS_TO_TICKS(200));
+          stepUploadFrame(payload);
+          free(payload.data);
+          payload.data = nullptr;
+        }
+      }
     }
   }
 

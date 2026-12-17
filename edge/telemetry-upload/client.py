@@ -12,7 +12,7 @@ import requests
 DEFAULTS = {
     "serial_port": "/dev/ttyACM0",      # Uno/Mega = ttyACM0, CH340/FTDI clones = ttyUSB0
     "baud_rate": 115200,                # must match Serial.begin() on the Arduino
-    "backend_url": "http://localhost:5000",
+    "backend_url": "http://127.0.0.1:5001",
     "device_id": "pie-node-01",
     "poll_interval_seconds": 5,
     "moving_average_window": 5,

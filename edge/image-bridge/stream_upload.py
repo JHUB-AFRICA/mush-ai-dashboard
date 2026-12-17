@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import os
 import tempfile
 import threading
@@ -8,6 +10,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 import uuid
+import json
+import urllib.error
+import urllib.request
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
@@ -68,6 +73,8 @@ s3 = boto3.client(
     region_name=os.environ.get("S3_REGION", "auto"),
 )
 BUCKET = os.environ["S3_BUCKET"]
+# Dashboard API base (no trailing path) used for snapshot signalling.
+MUSH_API_URL = os.environ.get("MUSH_API_URL", "https://ce9wvhakoaezqngxez6qx1b3.fra.prisma.build/api").rstrip("/")
 TMP_DIR = Path(os.environ.get("TMP_UPLOAD_DIR", "./tmp_uploads"))
 TMP_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -213,17 +220,69 @@ def consumer_loop() -> None:
 
 
 # ---------------------------------------------------------------------------
+# 3b. Snapshot signalling: dashboard -> API -> bridge -> ESP32 camera
+# When a camera uploads, ask the API whether a snapshot was requested for
+# it; if so, tell the camera (response header) to take one more frame.
+# The NEXT upload from that camera completes the request.
+# ---------------------------------------------------------------------------
+_signaled_snapshots: dict[str, str] = {}
+_signaled_lock = threading.Lock()
+
+
+def _api_json(method: str, path: str, payload: dict | None = None):
+    """Best-effort JSON call to the dashboard API; None on any failure."""
+    try:
+        data = json.dumps(payload).encode() if payload is not None else None
+        request = urllib.request.Request(
+            f"{MUSH_API_URL}{path}",
+            data=data,
+            method=method,
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=3) as response:
+            return json.loads(response.read().decode("utf-8") or "{}")
+    except Exception as exc:
+        print(f"[SNAPSHOT] API call {method} {path} failed: {exc}")
+        return None
+
+
+def complete_snapshot(cam_id: str, request_id: str) -> None:
+    _api_json("POST", f"/cameras/{cam_id}/snapshot/complete", {"requestId": request_id})
+
+
+def note_upload_for_snapshot(cam_id: str) -> bool:
+    """Return True when the camera should take one additional snapshot."""
+    with _signaled_lock:
+        request_id = _signaled_snapshots.pop(cam_id, None)
+    if request_id:
+        # This upload IS the requested snapshot: mark it completed.
+        threading.Thread(target=complete_snapshot, args=(cam_id, request_id), daemon=True).start()
+        print(f"[SNAPSHOT] cam={cam_id} requested snapshot uploaded (request {request_id})")
+        return False
+    data = _api_json("GET", f"/cameras/{cam_id}/snapshot/pending")
+    if data and data.get("pending") and data.get("request"):
+        request_id = data["request"]["id"]
+        with _signaled_lock:
+            _signaled_snapshots[cam_id] = request_id
+        print(f"[SNAPSHOT] cam={cam_id} snapshot requested ({request_id}); signalling camera")
+        return True
+    return False
+
+
+# ---------------------------------------------------------------------------
 # 4. Producer HTTP Server: Accepts POST /upload and GET /health
 # ---------------------------------------------------------------------------
 class UploadHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
-    def _send_json(self, status_code: int, payload_text: str) -> None:
+    def _send_json(self, status_code: int, payload_text: str, extra_headers: dict | None = None) -> None:
         body = payload_text.encode("utf-8")
         self.send_response(status_code)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Connection", "close")
+        for name, value in (extra_headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -303,7 +362,13 @@ class UploadHandler(BaseHTTPRequestHandler):
             self._send_json(503, "Ring buffer full, try again\n")
             return
 
-        self._send_json(200, f"queued id={item['meta']['id'][:8]} cam={cam_id}\n")
+        take_snapshot = note_upload_for_snapshot(cam_id)
+        self._send_json(
+            200,
+            f"queued id={item['meta']['id'][:8]} cam={cam_id} "
+            f"takeSnapshot={'true' if take_snapshot else 'false'}\n",
+            {"X-Take-Snapshot": "1" if take_snapshot else "0"},
+        )
 
     def log_message(self, fmt: str, *args) -> None:
         # Keep console output clean; errors/uploads are logged explicitly

@@ -68,7 +68,7 @@ target band + min/max reference lines on Graphs & Export.
 ```bash
 cd apps/web
 npm ci
-npm start          # ng serve → http://localhost:4200  (/api proxied to :5000 via proxy.conf.json)
+npm start          # ng serve → http://localhost:4200  (/api proxied to the local API :5001 via proxy.conf.json)
 npm run build      # production build → dist/ (index.html at dist root)
 ```
 
@@ -77,7 +77,9 @@ Docker / Prisma:
 - **Docker:** `apps/web/Dockerfile` builds the SPA and serves it with Nginx,
   which proxies `/api` and `/health` to the `backend` container (`nginx.conf`).
 - **Prisma Compute:** root `npm run build:web` runs `ng build` and bundles
-  `server.ts` (Bun) into `dist/server.js`. Set `API_URL` on the web service to
+  `server.ts` (Bun) into `dist/server.js`. On Prisma the web service is
+  wired to the API service over a raw-HTTP dependency (`module.ts`), so
+  `/api/*` is proxied automatically; locally set `API_URL` on the web service to
   the API origin so `server.ts` proxies `/api/*`; see `.env.example`.
 
 ---
@@ -87,7 +89,7 @@ Docker / Prisma:
 ```
 apps/web/
 ├── angular.json            # build/serve config (outputPath dist, ZORRO variable CSS)
-├── proxy.conf.json         # dev proxy: /api, /health → localhost:5000
+├── proxy.conf.json         # dev proxy: /api, /health → 127.0.0.1:5001 (local API)
 ├── public/assets/          # mushroom_hero.jpg, favicon.svg
 ├── server.ts               # Bun static server + optional /api proxy (Prisma Compute)
 ├── nginx.conf              # Nginx + /api reverse proxy (Docker)
@@ -105,9 +107,33 @@ apps/web/
         └── pages/          # overview, monitoring, cameras, batches, graphs, settings
 ```
 
+## 🔐 Authentication
+
+> **Temporary bypass (current):** `authEnabled: false` in
+> `src/environments/environment*.ts` — the dashboard opens without login
+> (guards short-circuit, no session check on startup). The login/register
+> pages remain reachable and functional. To re-enable auth, set
+> `authEnabled: true` in both environment files (and `AUTH_REQUIRED=true`
+> on the API), then rebuild.
+
+- **Routes:** `/login` and `/register` (guest-only) render outside the
+  dashboard shell behind a centered brand card; all dashboard pages sit
+  under the shell layout (`src/app/layout/`) behind `authGuard`.
+- **State:** `AuthStore` (`@ngrx/signals` SignalStore in
+  `src/app/core/services/auth.store.ts`) owns `user`, `status`
+  (`unknown | checking | authenticated | anonymous`), `loading`, and
+  `error`, with `isAuthenticated`/`userInitials` computed signals.
+- **Session:** the API issues an HttpOnly `mush_ai_session` cookie on
+  register/login — no token is kept in JS storage. On startup the store
+  calls `GET /api/auth/me` to restore the session; guards wait for that
+  check to settle, redirecting to `/login?returnUrl=…` when logged out
+  and back to the dashboard when already logged in.
+- **Header:** the logged-in user's avatar/name menu shows their email
+  and a **Log out** action (`POST /api/auth/logout`).
+
 ## 🔌 API Contract
 
-Relative endpoints (see `apps/api`): `GET /api/status`,
+Relative endpoints (see `apps/api`): `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `GET /api/status`,
 `GET /api/telemetry/history?hours=&limit=`, `GET|POST /api/batches`,
 `POST /api/yields`, `GET /api/captures`, `GET /health`.
 Thresholds default to 20–24°C / 85–95% / ≤800ppm CO₂ / 200–500 lux / 55–70%

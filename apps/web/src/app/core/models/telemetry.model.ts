@@ -77,8 +77,31 @@ export interface BatchesResponse {
 export interface Capture {
   key: string;
   cam: string;
+  node?: string;
   takenAt: string;
   url: string;
+}
+
+export type SnapshotStatus = 'pending' | 'signaled' | 'completed' | 'expired';
+
+export interface SnapshotRequest {
+  id: string;
+  camId: string;
+  status: SnapshotStatus;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export interface SnapshotResponse {
+  success: boolean;
+  request: SnapshotRequest | null;
+  alreadyPending?: boolean;
+}
+
+export interface StreamResponse {
+  success: boolean;
+  streamUrl: string | null;
+  updatedAt: string | null;
 }
 
 export interface CapturesResponse {
