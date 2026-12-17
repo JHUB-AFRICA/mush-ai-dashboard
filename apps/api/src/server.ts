@@ -179,7 +179,6 @@ const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFin
 // Shared device secret for Pi/edge -> API writes (BACKEND_API_SECRET preferred; STREAM_API_SECRET kept as alias).
 const DEVICE_API_SECRET = process.env.BACKEND_API_SECRET || process.env.STREAM_API_SECRET || "";
 const telemetryRoutes = makeTelemetryRoutes(sql, reply, ensureTable, DEVICE_API_SECRET);
-const captureRoutes = makeCaptureRoutes(s3, reply);
 
 const s3 = process.env.S3_BUCKET
   ? new S3Client({
@@ -191,6 +190,7 @@ const s3 = process.env.S3_BUCKET
     })
   : null;
 
+const captureRoutes = makeCaptureRoutes(s3, reply);
 
 // ---------- Cookie-based auth (register / login / logout / me) ----------
 const SESSION_COOKIE = "mush_ai_session";
