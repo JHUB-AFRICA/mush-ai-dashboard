@@ -54,13 +54,25 @@ journalctl -u vigi-tunnel -f
 ---
 
 ## 4. Embedding in `mush-ai-dashboard`
-Your backend receives a `POST` request with `{ "streamUrl": "https://" }`. Render that URL in your frontend:
 
-```tsx
+`start-stream.sh` POSTs `{ "streamUrl": "https://….trycloudflare.com/vigi" }`
+(with `Authorization: Bearer $BACKEND_API_SECRET`) to `$BACKEND_API_URL` —
+set that URL to your deployed API's `/api/stream` endpoint
+(e.g. `https://ce9wvhakoaezqngxez6qx1b3.fra.prisma.build/api/stream`) and set
+the same `BACKEND_API_SECRET` on the API service. The API stores the latest
+URL in its database (`StreamState` table); the dashboard's Cameras page
+reads `GET /api/stream` (polled every 30s) and embeds it only when a URL is
+present:
+
+```html
 <iframe
-  src={streamUrl}
-  className="w-full h-[480px] rounded-lg border-0"
-  allow="autoplay; fullscreen"
-/>
+  class="w-full h-[480px] rounded-lg border-0"
+  [src]="safeStreamUrl"
+  title="Live VIGI camera stream"
+  allow="autoplay; fullscreen; picture-in-picture"
+  allowfullscreen
+></iframe>
 ```
 
+Restart this service (or wait for its next auto-restart) after deploying the
+`/api/stream` endpoint so the current tunnel URL gets pushed.

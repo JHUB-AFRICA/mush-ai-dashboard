@@ -9,10 +9,12 @@ services:
     container_name: mushai-backend
     restart: unless-stopped
     ports:
-      - "5000:5000"
+      - "5001:5000" # host 5001 (macOS AirPlay owns 5000); container stays 5000
     environment:
       PORT: 5000
       DATABASE_URL: ${DATABASE_URL}
+      # Set AUTH_REQUIRED=true in root .env to re-enable login protection
+      AUTH_REQUIRED: ${AUTH_REQUIRED:-false}
     env_file:
       - .env
 

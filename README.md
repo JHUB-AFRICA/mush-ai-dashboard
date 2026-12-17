@@ -132,5 +132,5 @@ cd edge/telemetry-upload && python3 -m venv .venv && source .venv/bin/activate &
 
 ### 2. Run Locally
 - **API:** `cd apps/api && bun run src/server.ts`
-- **Web:** `cd apps/web && npm start` (Angular dev server on http://localhost:4200, `/api` proxied to :5000) or `npm run build` for production (`dist/`).
+- **Web:** `cd apps/web && npm start` (Angular dev server on http://localhost:4200, `/api` proxied to the local API on :5001) or `npm run build` for production (`dist/`).
 - **Edge Node (Simulation):** `cd edge/telemetry-upload && ALLOW_SIMULATION=true python client.py`
