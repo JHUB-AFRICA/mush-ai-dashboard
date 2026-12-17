@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 import uuid
 import json
+import math
 import urllib.error
 import urllib.request
 
@@ -61,6 +62,11 @@ MAX_IMAGE_BYTES = int(os.environ.get("MAX_IMAGE_BYTES", 2 * 1024 * 1024))  # 2 M
 DROP_OLDEST_ON_FULL = os.environ.get("DROP_OLDEST_ON_FULL", "true").lower() == "true"
 S3_PREFIX = os.environ.get("S3_PREFIX", "esp-captures").strip("/")
 MAX_RETRIES = int(os.environ.get("S3_MAX_RETRIES", 3))
+DEDUP_ENABLED = os.environ.get("DEDUP_ENABLED", os.environ.get("CAPTURE_AUTODEDUP", "true")).lower() == "true"
+DEDUP_WINDOW_MINUTES = max(1.0, min(float(os.environ.get("DEDUP_WINDOW_MINUTES", os.environ.get("CAPTURE_DEDUP_WINDOW_MINUTES", 15))), 120.0))
+DEDUP_SIZE_TOLERANCE = max(0.01, min(float(os.environ.get("DEDUP_SIZE_TOLERANCE", os.environ.get("CAPTURE_DEDUP_SIZE_TOLERANCE", 0.08))), 0.5))
+DEDUP_AVG_COUNT = max(2, min(int(os.environ.get("DEDUP_AVG_COUNT", os.environ.get("CAPTURE_DEDUP_AVG_COUNT", 10))), 50))
+DEDUP_MIN_HIST_SIMILARITY = max(0.5, min(float(os.environ.get("DEDUP_MIN_HIST_SIMILARITY", 0.92)), 0.999))
 
 # Default role/node tag (e.g., "toppie", "leftpie", "bridgeai")
 DEFAULT_NODE = os.environ.get("NODE_NAME", os.uname().nodename)
@@ -73,8 +79,20 @@ s3 = boto3.client(
     region_name=os.environ.get("S3_REGION", "auto"),
 )
 BUCKET = os.environ["S3_BUCKET"]
-# Dashboard API base (no trailing path) used for snapshot signalling.
-MUSH_API_URL = os.environ.get("MUSH_API_URL", "https://ce9wvhakoaezqngxez6qx1b3.fra.prisma.build/api").rstrip("/")
+
+
+def _resolve_api_base() -> str:
+    raw = (os.environ.get("MUSH_API_URL") or os.environ.get("BACKEND_API_URL") or "https://ce9wvhakoaezqngxez6qx1b3.fra.prisma.build").strip().rstrip("/")
+    if raw.endswith("/api/stream"):
+        raw = raw[: -len("/stream")]
+    elif not raw.endswith("/api"):
+        raw = f"{raw}/api"
+    return raw
+
+
+# Dashboard API base (ends with /api, no trailing slash) used for snapshot signalling.
+MUSH_API_URL = _resolve_api_base()
+BACKEND_API_SECRET = os.environ.get("BACKEND_API_SECRET") or os.environ.get("STREAM_API_SECRET") or ""
 TMP_DIR = Path(os.environ.get("TMP_UPLOAD_DIR", "./tmp_uploads"))
 TMP_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -94,6 +112,7 @@ class ImageRingBuffer:
         self.total_dropped = 0
         self.total_uploaded = 0
         self.total_failed = 0
+        self.total_dedup_skipped = 0
 
     def put(self, item: dict) -> bool:
         with self._not_empty:
@@ -131,7 +150,12 @@ class ImageRingBuffer:
                 "dropped": self.total_dropped,
                 "uploaded": self.total_uploaded,
                 "failed": self.total_failed,
+                "dedup_skipped": self.total_dedup_skipped,
             }
+
+    def record_dedup_skipped(self) -> None:
+        with self._lock:
+            self.total_dedup_skipped += 1
 
     def record_upload(self, ok: bool) -> None:
         with self._lock:
@@ -142,6 +166,68 @@ class ImageRingBuffer:
 
 
 ring = ImageRingBuffer(capacity=RING_CAPACITY, drop_oldest=DROP_OLDEST_ON_FULL)
+
+
+# ---------------------------------------------------------------------------
+# 2b. Moving-average bootup/duplicate filter (per camera, 10-15 min window)
+# ---------------------------------------------------------------------------
+_recent_frames: dict[str, deque] = {}
+_recent_frames_lock = threading.Lock()
+
+
+def _jpeg_payload_signature(raw_body: bytes) -> list[float]:
+    """32-bin normalized histogram over JPEG scan bytes (past header) for fast similarity."""
+    sos = raw_body.find(b"\xff\xda")
+    payload = raw_body[sos + 2 :] if sos >= 0 and sos + 2 < len(raw_body) else raw_body[min(512, len(raw_body)) :]
+    if not payload:
+        payload = raw_body
+    # Sample evenly up to 4096 bytes so CPU stays tiny on Raspberry Pi
+    step = max(1, len(payload) // 4096)
+    bins = [0.0] * 32
+    for b in payload[::step]:
+        bins[b >> 3] += 1.0
+    norm = math.sqrt(sum(v * v for v in bins)) or 1.0
+    return [v / norm for v in bins]
+
+
+def _cosine_similarity(a: list[float], b: list[float]) -> float:
+    return sum(x * y for x, y in zip(a, b))
+
+
+def is_duplicate_within_window(node: str, cam_id: str, source_hint: str, raw_body: bytes) -> bool:
+    """Return True if a non-snapshot frame matches the camera's moving average within DEDUP_WINDOW_MINUTES."""
+    if not DEDUP_ENABLED or source_hint.lower() == "snapshot":
+        return False
+
+    now = time.time()
+    cutoff = now - (DEDUP_WINDOW_MINUTES * 60.0)
+    key = f"{node}:{cam_id}"
+    size = len(raw_body)
+    sig = _jpeg_payload_signature(raw_body)
+
+    with _recent_frames_lock:
+        window = _recent_frames.setdefault(key, deque(maxlen=DEDUP_AVG_COUNT))
+        while window and window[0][0] < cutoff:
+            window.popleft()
+
+        if window:
+            avg_size = sum(item[1] for item in window) / len(window)
+            avg_sig = [sum(item[2][i] for item in window) / len(window) for i in range(32)]
+            avg_norm = math.sqrt(sum(v * v for v in avg_sig)) or 1.0
+            avg_sig = [v / avg_norm for v in avg_sig]
+
+            size_delta = abs(size - avg_size) / max(avg_size, 1.0)
+            hist_sim = _cosine_similarity(sig, avg_sig)
+            if size_delta <= DEDUP_SIZE_TOLERANCE and hist_sim >= DEDUP_MIN_HIST_SIMILARITY:
+                window.append((now, size, sig))
+                print(
+                    f"[DEDUP] Skipping similar frame cam={cam_id} hint={source_hint} "
+                    f"bytes={size} avg={avg_size:.0f} delta={size_delta:.1%} sim={hist_sim:.3f}"
+                )
+                return True
+
+        window.append((now, size, sig))
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -233,11 +319,14 @@ def _api_json(method: str, path: str, payload: dict | None = None):
     """Best-effort JSON call to the dashboard API; None on any failure."""
     try:
         data = json.dumps(payload).encode() if payload is not None else None
+        headers = {"Content-Type": "application/json"}
+        if BACKEND_API_SECRET:
+            headers["Authorization"] = f"Bearer {BACKEND_API_SECRET}"
         request = urllib.request.Request(
             f"{MUSH_API_URL}{path}",
             data=data,
             method=method,
-            headers={"Content-Type": "application/json"},
+            headers=headers,
         )
         with urllib.request.urlopen(request, timeout=3) as response:
             return json.loads(response.read().decode("utf-8") or "{}")
@@ -293,7 +382,8 @@ class UploadHandler(BaseHTTPRequestHandler):
             msg = (
                 f"status=ok node={DEFAULT_NODE} buffered={st['buffered']}/{st['capacity']} "
                 f"enqueued={st['enqueued']} uploaded={st['uploaded']} "
-                f"dropped={st['dropped']} failed={st['failed']}\n"
+                f"dropped={st['dropped']} failed={st['failed']} "
+                f"dedup_skipped={st['dedup_skipped']}\n"
             )
             self._send_json(200, msg)
             return
@@ -342,6 +432,16 @@ class UploadHandler(BaseHTTPRequestHandler):
         node = sanitize_tag(pick("node", "X-Node-Name", DEFAULT_NODE))
         source_hint = sanitize_tag(pick("pos", "X-Source-Hint", node))
         capture_ts = sanitize_tag(pick("ts", "X-Capture-Ts", "none"), fallback="none")
+
+        if is_duplicate_within_window(node, cam_id, source_hint, raw_body):
+            ring.record_dedup_skipped()
+            take_snapshot = note_upload_for_snapshot(cam_id)
+            self._send_json(
+                200,
+                f"skipped-duplicate cam={cam_id} takeSnapshot={'true' if take_snapshot else 'false'}\n",
+                {"X-Take-Snapshot": "1" if take_snapshot else "0"},
+            )
+            return
 
         item = {
             "bytes": raw_body,

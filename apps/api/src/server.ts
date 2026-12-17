@@ -4,6 +4,8 @@
  * The tables are created automatically on first use.
  */
 import { SQL, S3Client } from "bun";
+import { makeCaptureRoutes } from "./captures.ts";
+import { makeTelemetryRoutes } from "./telemetry.ts";
 
 let dbUrl: string | undefined;
 // Default 5001 for bare-metal local runs: macOS AirPlay squats 5000.
@@ -167,12 +169,17 @@ function corsHeaders(req?: Request): Record<string, string> {
         }
       : { "Access-Control-Allow-Origin": "*" }),
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
   };
 }
 const reply = (data: unknown, status = 200, req?: Request, extraHeaders: Record<string, string> = {}) =>
   Response.json(data, { status, headers: { ...corsHeaders(req), ...extraHeaders } });
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+// Shared device secret for Pi/edge -> API writes (BACKEND_API_SECRET preferred; STREAM_API_SECRET kept as alias).
+const DEVICE_API_SECRET = process.env.BACKEND_API_SECRET || process.env.STREAM_API_SECRET || "";
+const telemetryRoutes = makeTelemetryRoutes(sql, reply, ensureTable, DEVICE_API_SECRET);
+const captureRoutes = makeCaptureRoutes(s3, reply);
 
 const s3 = process.env.S3_BUCKET
   ? new S3Client({
@@ -248,8 +255,9 @@ function isPublicRoute(req: Request, url: URL): boolean {
   return (
     url.pathname === "/health" ||
     url.pathname.startsWith("/api/auth/") ||
-    // Edge ingestion + command polling stay unauthenticated (device-facing)
+    // Edge ingestion + command polling stay unauthenticated or use DEVICE_API_SECRET
     (req.method === "POST" && url.pathname === "/api/telemetry") ||
+    (req.method === "POST" && url.pathname === "/api/telemetry/batch") ||
     (req.method === "POST" && url.pathname === "/api/stream") ||
     // Bridge-facing snapshot signalling (the Pi bridge has no session cookie)
     (req.method === "GET" && /^\/api\/cameras\/[^/]+\/snapshot\/pending$/.test(url.pathname)) ||
@@ -265,8 +273,10 @@ Bun.serve({
   async fetch(req) {
     const url = new URL(req.url);
 
+    const authRequired = process.env.AUTH_REQUIRED === "true";
+
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(req) });
-    if (url.pathname === "/health") return reply({ ok: true }, 200, req);
+    if (url.pathname === "/health") return reply({ ok: true, authRequired }, 200, req);
 
     try {
       // 0. Auth: register / login / logout / me (sets the session cookie)
@@ -326,108 +336,21 @@ Bun.serve({
 
       if (req.method === "GET" && url.pathname === "/api/auth/me") {
         const user = await getSessionUser(req);
-        if (!user) return reply({ success: false, error: "Not authenticated" }, 401, req);
-        return reply({ success: true, user }, 200, req);
+        if (!user) return reply({ success: false, authRequired, error: "Not authenticated" }, 401, req);
+        return reply({ success: true, authRequired, user }, 200, req);
       }
 
       // Dashboard data endpoints require a valid session cookie — unless
       // auth is temporarily disabled (default for now; set AUTH_REQUIRED=true
       // on the API to re-enable protection). Auth endpoints above stay
       // functional either way, so accounts can still be created/used.
-      const authRequired = process.env.AUTH_REQUIRED === "true";
       if (authRequired && url.pathname.startsWith("/api/") && !isPublicRoute(req, url)) {
         const user = await getSessionUser(req);
         if (!user) return reply({ success: false, error: "Not authenticated" }, 401, req);
       }
 
-      // 1. Telemetry ingestion from Raspberry Pi
-      if (req.method === "POST" && url.pathname === "/api/telemetry") {
-        const b: any = await req.json();
-        if (![b.co2, b.temperature, b.humidity, b.moisture, b.light].every(isNum)) {
-          return reply({ success: false, error: "co2, temperature, humidity, moisture and light must be numbers" }, 400);
-        }
-        await ensureTable();
-
-        // Sensor scaling / normalization:
-        // If raw ADC (0-1023) is sent for moisture (e.g. 972), scale it to a percentage (0-100%)
-        let moisture = Number(b.moisture);
-        if (moisture > 100) {
-          moisture = Math.min(100, Math.max(0, Math.round((moisture / 1023) * 100 * 10) / 10));
-        }
-
-        const rows = await sql`
-          INSERT INTO "SensorLog" ("id","deviceId","co2","temperature","humidity","moisture","light")
-          VALUES (${crypto.randomUUID()}, ${b.deviceId ?? "pie-node-01"}, ${b.co2}, ${b.temperature}, ${b.humidity}, ${moisture}, ${b.light})
-          RETURNING *`;
-        return reply({ success: true, data: rows[0] }, 201);
-      }
-
-      // 2. Latest telemetry reading + real hardware heartbeat
-      if (req.method === "GET" && url.pathname === "/api/status") {
-        await ensureTable();
-        const rows = await sql`SELECT * FROM "SensorLog" ORDER BY "timestamp" DESC LIMIT 1`;
-        let latest: any = rows[0] ?? null;
-
-        // If latest reading was a sensor dropout (temp = 0 and humidity = 0), fetch the most recent valid climate reading
-        if (latest && latest.temperature === 0 && latest.humidity === 0) {
-          const valid = await sql`
-            SELECT * FROM "SensorLog"
-            WHERE "temperature" > 0 AND "humidity" > 0
-            ORDER BY "timestamp" DESC LIMIT 1`;
-          if (valid.length > 0) {
-            latest = {
-              ...valid[0],
-              timestamp: latest.timestamp, // maintain heartbeat freshness
-              dropoutFiltered: true,
-            };
-          }
-        }
-
-        const now = Date.now();
-        const ageSeconds = latest ? Math.floor((now - new Date(latest.timestamp).getTime()) / 1000) : null;
-        // The edge node pushes every 5s; consider it live if received within 30s
-        const isLive = ageSeconds !== null && ageSeconds < 30;
-
-        return reply({
-          success: true,
-          telemetry: latest,
-          health: {
-            isLive,
-            ageSeconds,
-            rpiStatus: isLive ? "connected" : "offline",
-            arduinoStatus: isLive ? "streaming" : "offline",
-          },
-        });
-      }
-
-      // 3. Historical telemetry for charts & CSV export
-      if (req.method === "GET" && url.pathname === "/api/telemetry/history") {
-        await ensureTable();
-        const limitParam = parseInt(url.searchParams.get("limit") || "300", 10);
-        const limit = Math.min(Math.max(limitParam, 1), 1000);
-        const hoursParam = parseFloat(url.searchParams.get("hours") || "24");
-
-        // Exclude 0/0 dropout anomalies from historical trend line charts
-        let rows = await sql`
-          SELECT * FROM "SensorLog"
-          WHERE "timestamp" >= now() - (${hoursParam} || ' hours')::INTERVAL
-            AND NOT ("temperature" = 0 AND "humidity" = 0)
-          ORDER BY "timestamp" ASC
-          LIMIT ${limit}
-        `;
-
-        if (rows.length === 0) {
-          const fallback = await sql`
-            SELECT * FROM "SensorLog"
-            WHERE NOT ("temperature" = 0 AND "humidity" = 0)
-            ORDER BY "timestamp" DESC
-            LIMIT ${limit}
-          `;
-          rows = fallback.reverse();
-        }
-
-        return reply({ success: true, history: rows });
-      }
+      const telemetryRes = await telemetryRoutes(req, url);
+      if (telemetryRes) return telemetryRes;
 
       // 4. Batch Management
       if (req.method === "GET" && url.pathname === "/api/batches") {
@@ -498,42 +421,18 @@ Bun.serve({
         return reply({ success: true, commands: [] });
       }
 
-      // 7. Latest camera photos from the bucket
-if (req.method === "GET" && url.pathname === "/api/captures") {
-  if (!s3) return reply({ success: false, error: "S3 not configured" }, 503);
-  const res: any = await s3.list({ prefix: "esp-captures/", maxKeys: 1000 });
-  const captures = (res.contents ?? [])
-    .filter((o: any) => /\.(jpe?g)$/i.test(o.key))
-    .sort((a: any, b: any) => +new Date(b.lastModified) - +new Date(a.lastModified))
-    .slice(0, 60)
-    .map((o: any) => {
-      // Keys look like esp-captures/<date>/<node>/<camId>/<boot>/<file>.jpg
-      // (older bridge layout: esp-captures/<node>/<camId>/<file>.jpg).
-      // The camera label is the cam* segment wherever it sits in the key.
-      const parts = o.key.split("/").filter(Boolean);
-      const camIdx = parts.findIndex((part: string) => /^cam[-_ ]?\d+/i.test(part));
-      const cam = camIdx >= 0 ? parts[camIdx] : parts[2] ?? "cam";
-      const node = camIdx > 0 ? parts[camIdx - 1] : parts[1] ?? "";
-      return {
-        key: o.key,
-        cam,
-        node,
-        takenAt: new Date(o.lastModified).toISOString(),
-        url: s3.presign(o.key, { expiresIn: 3600 }),
-      };
-    });
-  return reply({ success: true, captures });
-}
+      // 7. Latest camera photos from the bucket (+ moving-average auto-dedup)
+      const captureRes = await captureRoutes(req, url);
+      if (captureRes) return captureRes;
 
 // Live VIGI stream URL, pushed by edge/video-tunnel (start-stream.sh).
 // POST is device-facing (public route above); if BACKEND_API_SECRET is set
 // on the API, the tunnel must send the same Bearer token.
 if (req.method === "POST" && url.pathname === "/api/stream") {
-  const expectedSecret = process.env.BACKEND_API_SECRET;
-  if (expectedSecret) {
+  if (DEVICE_API_SECRET) {
     const auth = req.headers.get("authorization") ?? "";
     const provided = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-    if (sessionTokenHash(provided) !== sessionTokenHash(expectedSecret)) {
+    if (sessionTokenHash(provided) !== sessionTokenHash(DEVICE_API_SECRET)) {
       return reply({ success: false, error: "Unauthorized" }, 401, req);
     }
   }

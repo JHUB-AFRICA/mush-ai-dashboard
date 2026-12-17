@@ -39,13 +39,20 @@ if [[ "${1:-}" == "--install" ]]; then
   install_binaries
 fi
 
-# --- 1. Load .env variables ---
-if [[ ! -f .env ]]; then
-  echo "Error: .env file missing. Copy .env.example to .env first."
+# --- 1. Load .env variables (local .env, shared edge/.env, or repo root .env) ---
+ENV_FILE=""
+for candidate in ".env" "../.env" "../../.env"; do
+  if [[ -f "$candidate" ]]; then
+    ENV_FILE="$candidate"
+    break
+  fi
+done
+if [[ -z "$ENV_FILE" ]]; then
+  echo "Error: .env file missing. Copy .env.example (or edge/.env.example) to .env first."
   exit 1
 fi
 set -a
-source .env
+source "$ENV_FILE"
 set +a
 
 # --- 2. Generate runtime mediamtx config with camera credentials ---
@@ -64,17 +71,15 @@ sleep 2
 
 # --- 4. Start Cloudflare Quick Tunnel ---
 rm -f tunnel.log
-./cloudflared tunnel --url http://localhost:8889 > tunnel.log 2>&1 &
+./cloudflared tunnel --no-autoupdate --url http://localhost:8889 > tunnel.log 2>&1 &
 
 echo "Waiting for Cloudflare Quick Tunnel URL..."
-for i in {1..30}; do
-  if grep -q "trycloudflare.com" tunnel.log; then
-    break
-  fi
+TUNNEL_URL=""
+for i in {1..40}; do
+  TUNNEL_URL=$(grep -o 'https://[a-zA-Z0-9-]*\.trycloudflare\.com' tunnel.log | head -n 1 || true)
+  [[ -n "$TUNNEL_URL" ]] && break
   sleep 1
 done
-
-TUNNEL_URL=$(grep -o 'https://[a-zA-Z0-9.-]*\.trycloudflare\.com' tunnel.log | head -n 1)
 
 if [[ -z "$TUNNEL_URL" ]]; then
   echo "Failed to obtain Cloudflare URL. Check tunnel.log."
@@ -84,11 +89,25 @@ fi
 STREAM_URL="${TUNNEL_URL}/vigi"
 echo "Active Stream URL: $STREAM_URL"
 
-# --- 5. Push new Stream URL to Prisma Backend ---
-curl -sS -X POST "$BACKEND_API_URL" \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer ${BACKEND_API_SECRET}" \
-  -d "{\"streamUrl\": \"${STREAM_URL}\"}" || echo "Warning: Failed to notify backend."
+# Normalize BACKEND_API_URL: accept either base origin or full /api/stream URL
+STREAM_ENDPOINT="${BACKEND_API_URL%/}"
+if [[ "$STREAM_ENDPOINT" != */api/stream ]]; then
+  STREAM_ENDPOINT="${STREAM_ENDPOINT%/api}/api/stream"
+fi
+API_SECRET="${BACKEND_API_SECRET:-${STREAM_API_SECRET:-}}"
+
+# --- 5. Push new Stream URL to Backend (retry, since Wi-Fi may not be ready at boot) ---
+for i in {1..10}; do
+  if curl -fsS -X POST "$STREAM_ENDPOINT" \
+      -H "Content-Type: application/json" \
+      -H "Authorization: Bearer ${API_SECRET}" \
+      -d "{\"streamUrl\": \"${STREAM_URL}\"}"; then
+    echo; echo "Backend notified."
+    break
+  fi
+  echo "Backend not reachable (try $i/10), retrying in 10s..."
+  sleep 10
+done
 
 # Keep running until a process exits (systemd will auto-restart on failure)
 wait -n

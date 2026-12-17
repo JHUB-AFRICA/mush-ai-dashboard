@@ -19,6 +19,7 @@ export type AuthStatus = 'unknown' | 'checking' | 'authenticated' | 'anonymous';
 interface AuthState {
   user: AuthUser | null;
   status: AuthStatus;
+  authRequired: boolean;
   loading: boolean;
   error: string | null;
 }
@@ -26,6 +27,7 @@ interface AuthState {
 const initialState: AuthState = {
   user: null,
   status: 'unknown',
+  authRequired: environment.authEnabled,
   loading: false,
   error: null,
 };
@@ -61,8 +63,9 @@ function errorMessage(err: unknown, fallback: string): string {
 export const AuthStore = signalStore(
   { providedIn: 'root' },
   withState(initialState),
-  withComputed(({ user, status }) => ({
+  withComputed(({ user, status, authRequired }) => ({
     isAuthenticated: computed(() => status() === 'authenticated' && user() !== null),
+    isAuthRequired: computed(() => environment.authEnabled || authRequired()),
     userInitials: computed(() => {
       const name = user()?.name?.trim();
       if (!name) return '';
@@ -80,22 +83,22 @@ export const AuthStore = signalStore(
       api = inject(ApiService),
       router = inject(Router),
     ) => ({
-      /** Restore the session from the HttpOnly cookie (used by the guard). */
+      /** Restore the session from the HttpOnly cookie and sync server AUTH_REQUIRED. */
       async checkSession(): Promise<void> {
-        if (!environment.authEnabled) {
-          // Auth temporarily disabled: never block startup on a session check.
-          if (store.status() === 'unknown' || store.status() === 'checking') {
-            patchState(store, { status: 'anonymous' });
-          }
-          return;
-        }
         if (store.status() === 'authenticated' || store.status() === 'checking') return;
         patchState(store, { status: 'checking' });
         try {
           const res = await firstValueFrom(api.me());
-          patchState(store, { user: res.user, status: 'authenticated', error: null });
-        } catch {
-          patchState(store, { user: null, status: 'anonymous' });
+          patchState(store, {
+            user: res.user,
+            status: 'authenticated',
+            authRequired: res.authRequired ?? environment.authEnabled,
+            error: null,
+          });
+        } catch (err) {
+          const body = err instanceof HttpErrorResponse ? (err.error as { authRequired?: unknown } | null) : null;
+          const serverRequired = typeof body?.authRequired === 'boolean' ? body.authRequired : environment.authEnabled;
+          patchState(store, { user: null, status: 'anonymous', authRequired: serverRequired });
         }
       },
 

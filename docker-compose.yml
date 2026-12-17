@@ -2,7 +2,7 @@ version: '3.8'
 
 services:
   backend:
-    image: jhubafrica/sm-dashboard-backend:latest
+    image: docker.io/jhubafrica/sm-dashboard-backend:latest
     build:
       context: .
       dockerfile: apps/api/Dockerfile
@@ -13,13 +13,31 @@ services:
     environment:
       PORT: 5000
       DATABASE_URL: ${DATABASE_URL}
-      # Set AUTH_REQUIRED=true in root .env to re-enable login protection
       AUTH_REQUIRED: ${AUTH_REQUIRED:-false}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      BACKEND_API_SECRET: ${BACKEND_API_SECRET:-}
+      TELEMETRY_FLUSH_SECONDS: ${TELEMETRY_FLUSH_SECONDS:-60}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_REGION: ${S3_REGION:-auto}
+      CAPTURE_AUTODEDUP: ${CAPTURE_AUTODEDUP:-true}
+      CAPTURE_DEDUP_WINDOW_MINUTES: ${CAPTURE_DEDUP_WINDOW_MINUTES:-15}
+      CAPTURE_DEDUP_SIZE_TOLERANCE: ${CAPTURE_DEDUP_SIZE_TOLERANCE:-0.08}
+      CAPTURE_DEDUP_AVG_COUNT: ${CAPTURE_DEDUP_AVG_COUNT:-10}
+      CAPTURE_DEDUP_INTERVAL_SECONDS: ${CAPTURE_DEDUP_INTERVAL_SECONDS:-300}
     env_file:
       - .env
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:5000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   frontend:
-    image: jhubafrica/sm-dashboard-frontend:latest
+    image: docker.io/jhubafrica/sm-dashboard-frontend:latest
     build:
       context: .
       dockerfile: apps/web/Dockerfile
@@ -28,4 +46,5 @@ services:
     ports:
       - "8080:80"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy

@@ -1,5 +1,5 @@
 # Stage 1: Build the Angular + NG-ZORRO SPA
-FROM node:22-alpine AS builder
+FROM docker.io/library/node:22-alpine AS builder
 WORKDIR /app
 
 COPY apps/web/package.json apps/web/package-lock.json ./
@@ -12,7 +12,7 @@ COPY apps/web/public ./public
 RUN npm run build
 
 # Stage 2: Production Nginx web server & reverse proxy
-FROM nginx:alpine
+FROM docker.io/library/nginx:alpine
 COPY --from=builder /app/dist /usr/share/nginx/html
 COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
 

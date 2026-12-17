@@ -8,5 +8,6 @@ export interface AuthUser {
 export interface AuthResponse {
   success: boolean;
   user: AuthUser;
+  authRequired?: boolean;
   error?: string;
 }
