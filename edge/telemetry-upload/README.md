@@ -29,7 +29,7 @@ Adjust your configuration parameters to match your hardware and network setup:
 
 - **`serial_port`:** The serial device path assigned to the Arduino (e.g. `/dev/ttyUSB0` or `/dev/ttyACM0`).
 - **`baud_rate`:** Must match the serial baud rate defined in the Arduino firmware (`115200` or `9600`).
-- **`backend_url`:** Live URL of your deployed backend service or local server (`http://localhost:5000`).
+- **`backend_url`:** Live URL of your deployed backend service or local server (`http://127.0.0.1:5001` locally; your deployed API URL in production).
 - **`device_id`:** Identifier for the farm node (useful for multi-chamber setups).
 - **`poll_interval_seconds`:** Telemetry upload frequency.
 - **`moving_average_window`:** Number of recent samples averaged per transmission.

@@ -1,4 +1,4 @@
-FROM oven/bun:1-alpine
+FROM docker.io/oven/bun:1-alpine
 WORKDIR /app/api
 
 # Copy API application source and schema
@@ -10,4 +10,6 @@ EXPOSE 5000
 ENV PORT=5000
 ENV NODE_ENV=production
 
-CMD ["bun", "run", "src/server.ts"]
+# --no-install: fail fast (caught) on the optional Composer import instead of
+# Bun auto-installing @prisma/composer at runtime, which hangs startup in the slim image.
+CMD ["bun", "run", "--no-install", "src/server.ts"]

@@ -9,8 +9,10 @@ export default module("mushai-dashboard", ({ provision }) => {
   const db = provision(rawPostgres({ name: "database" }));
 
   // API backend — receives telemetry from the Raspberry Pi, serves the frontend
-  provision(api, { deps: { db } });
+  const apiRef = provision(api, { deps: { db } });
 
-  // Frontend — Angular + NG-ZORRO SPA, served by Bun (see apps/web/server.ts)
-  provision(web);
+  // Frontend — Angular + NG-ZORRO SPA, served by Bun (see apps/web/server.ts).
+  // The web service proxies browser /api/* calls (incl. /api/auth/*) to the
+  // API over the raw HTTP port, so login/register reach the database.
+  provision(web, { deps: { api: apiRef.http } });
 });

@@ -10,6 +10,9 @@
 static const char* WIFI_SSID  = "XXXXXX";
 static const char* WIFI_PASS  = "XXXXXXXX";
 
+static const char* SERVER_IP    = "192.168.100.240";
+static const uint16_t SERVER_PORT = 8000;
+
 static const char* CAM_ID      = "cam02";
 static const char* NODE_NAME   = "bridgeai";
 static const char* SOURCE_HINT = "left1pie";
@@ -19,6 +22,7 @@ static const uint32_t CAPTURE_OFFSET_MS   = 20000;     // cam02: 20000, cam03: 4
 static const int      MAX_UPLOAD_RETRIES  = 3;
 static const int      HTTP_TIMEOUT_MS     = 10000;
 static const int      WARMUP_FRAMES       = 3;
+static const uint32_t FLASH_WARMUP_MS     = 120;
 
 // ---------- 2. Camera Pins ----------
 #if defined(CAMERA_MODEL_XIAO_ESP32S3)
@@ -67,6 +71,15 @@ struct CapturePayload {
   const char* hint;
 };
 
+static volatile bool g_camInitialized = false;
+
+static void setFlashState(bool enabled) {
+  if (FLASH_LED_GPIO >= 0) {
+    pinMode(FLASH_LED_GPIO, OUTPUT);
+    digitalWrite(FLASH_LED_GPIO, enabled ? HIGH : LOW);
+  }
+}
+
 static void fillMacString(char* out, size_t outSize) {
   uint8_t mac[6];
   WiFi.macAddress(mac);
@@ -75,19 +88,24 @@ static void fillMacString(char* out, size_t outSize) {
 }
 
 static void powerDownCameraHardware() {
-  esp_camera_deinit();
+  setFlashState(false);
+  if (g_camInitialized) {
+    esp_camera_deinit();
+    g_camInitialized = false;
+  }
   if (PWDN_GPIO_NUM >= 0) {
-  pinMode(PWDN_GPIO_NUM, OUTPUT);
-  digitalWrite(PWDN_GPIO_NUM, HIGH);
+    pinMode(PWDN_GPIO_NUM, OUTPUT);
+    digitalWrite(PWDN_GPIO_NUM, HIGH);
   }
 }
 
 static bool initCameraZeroOverflow() {
+  if (g_camInitialized) return true;
   // Power up OV2640 sensor cleanly
   if (PWDN_GPIO_NUM >= 0) {
-	pinMode(PWDN_GPIO_NUM, OUTPUT);
-	digitalWrite(PWDN_GPIO_NUM, LOW);
-	vTaskDelay(pdMS_TO_TICKS(100));
+    pinMode(PWDN_GPIO_NUM, OUTPUT);
+    digitalWrite(PWDN_GPIO_NUM, LOW);
+    vTaskDelay(pdMS_TO_TICKS(100));
   }
 
   camera_config_t config = {};
@@ -125,6 +143,7 @@ static bool initCameraZeroOverflow() {
     Serial.printf("[CAM] Init failed (0x%x)\n", err);
     return false;
   }
+  g_camInitialized = true;
 
   sensor_t* s = esp_camera_sensor_get();
   if (s) {
@@ -172,6 +191,9 @@ static bool stepCaptureFrame(CapturePayload& out) {
   }
   if (!camOk) return false;
 
+  setFlashState(true);
+  vTaskDelay(pdMS_TO_TICKS(FLASH_WARMUP_MS));
+
   // Drain warmup frames immediately without long delays so DMA never overflows
   for (int i = 0; i < WARMUP_FRAMES; i++) {
     camera_fb_t* warmFb = esp_camera_fb_get();
@@ -206,7 +228,10 @@ static bool stepCaptureFrame(CapturePayload& out) {
 }
 
 // ---------- Step 3: Upload JPEG via HTTP POST ----------
-static bool stepUploadFrame(const CapturePayload& payload) {
+// Returns: 0 = failed, 1 = uploaded, 2 = uploaded + bridge asks for one
+// more snapshot frame (dashboard "Take snapshot", via X-Take-Snapshot
+// response header / takeSnapshot=true in the response body).
+static int stepUploadFrame(const CapturePayload& payload) {
   Serial.println("[STEP 3] Uploading frame to Raspberry Pi...");
   String url = String("/upload?cam=") +  CAM_ID + "&pos=" + payload.hint +
                "&node=" + NODE_NAME + "&ts=" + String(millis());
@@ -220,7 +245,7 @@ static bool stepUploadFrame(const CapturePayload& payload) {
     WiFiClient client;
     HTTPClient http;
     http.setTimeout(HTTP_TIMEOUT_MS);
-    if (!http.begin(client,"192.168.100.240",8000, url)) {
+    if (!http.begin(client, SERVER_IP, SERVER_PORT, url)) {
       vTaskDelay(pdMS_TO_TICKS(500 * attempt));
       continue;
     }
@@ -237,14 +262,16 @@ static bool stepUploadFrame(const CapturePayload& payload) {
     http.end();
 
     if (code >= 200 && code < 300) {
-      Serial.printf("[STEP 3] Upload OK | HTTP %d | %s\n", code, resp.c_str());
-      return true;
+      bool takeSnapshot = resp.indexOf("takeSnapshot=true") >= 0;
+      Serial.printf("[STEP 3] Upload OK | HTTP %d | %s%s\n", code, resp.c_str(),
+                    takeSnapshot ? " | SNAPSHOT REQUESTED" : "");
+      return takeSnapshot ? 2 : 1;
     }
     Serial.printf("[STEP 3] Retry %d/%d failed (HTTP %d): %s\n",
                   attempt, MAX_UPLOAD_RETRIES, code, resp.c_str());
     vTaskDelay(pdMS_TO_TICKS(700 * attempt));
   }
-  return false;
+  return 0;
 }
 
 // ---------- Step 4: Enter 30-Minute Deep Sleep ----------
@@ -285,9 +312,24 @@ static void cameraPipelineTask(void* pvParameters) {
       vTaskDelay(pdMS_TO_TICKS(200)); // Clear await before network POST
 
       // Step 3: HTTP Upload
-      stepUploadFrame(payload);
+      int uploadResult = stepUploadFrame(payload);
       free(payload.data);
       payload.data = nullptr;
+
+      // Step 3b: On-demand snapshot requested from the dashboard.
+      // The camera was powered down after the first frame, so
+      // stepCaptureFrame re-initialises it for this second frame.
+      if (uploadResult == 2) {
+        Serial.println("[SNAPSHOT] Capturing requested snapshot frame...");
+        payload.hint = "snapshot";
+        vTaskDelay(pdMS_TO_TICKS(200));
+        if (stepCaptureFrame(payload)) {
+          vTaskDelay(pdMS_TO_TICKS(200));
+          stepUploadFrame(payload);
+          free(payload.data);
+          payload.data = nullptr;
+        }
+      }
     }
   }
 
